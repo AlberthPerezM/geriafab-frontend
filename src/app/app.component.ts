@@ -766,7 +766,7 @@ export class AppComponent implements AfterViewInit {
     try {
       await this.auth.loginWithGoogle(response.credential);
       this.zone.run(() => { this.sessionLoading = true; });
-      await this.finishLogin('Sesion iniciada con Google.');
+      await this.finishLogin();
     } catch (error) {
       this.sessionLoadError = this.isAuthenticated;
       this.authMessage = this.api.errorMessage(error, 'No se pudo iniciar sesion con Google.');
@@ -789,7 +789,7 @@ export class AppComponent implements AfterViewInit {
     try {
       await this.auth.login(email, password);
       this.zone.run(() => { this.sessionLoading = true; });
-      await this.finishLogin('Sesion iniciada.');
+      await this.finishLogin();
     } catch (error) {
       this.sessionLoadError = this.isAuthenticated;
       this.authMessage = this.api.errorMessage(error, 'Correo o contraseña incorrectos.');
@@ -798,7 +798,7 @@ export class AppComponent implements AfterViewInit {
     }
   }
 
-  private async finishLogin(successMessage: string): Promise<void> {
+  private async finishLogin(): Promise<void> {
     const pending = this.pendingProfileAfterReauth;
     const currentEmail = this.authUser?.email.toLowerCase() ?? '';
 
@@ -813,20 +813,20 @@ export class AppComponent implements AfterViewInit {
         await this.loadProfilesList();
         this.profileSaved = true;
         this.openAssistantAfterProfileSave();
-        this.authMessage = 'Sesion iniciada. La ficha pendiente se guardo correctamente.';
+        this.authMessage = 'La ficha pendiente se guardó correctamente.';
         return;
       } catch (error) {
         console.error('No se pudo guardar la ficha pendiente despues de iniciar sesion', error);
-        this.authMessage = this.api.errorMessage(error, 'Sesion iniciada, pero no se pudo guardar la ficha pendiente.');
+        this.authMessage = this.api.errorMessage(error, 'No se pudo guardar la ficha pendiente.');
         return;
       }
     }
 
     await this.loadProfile();
     this.openAuthenticatedHome();
-    this.authMessage = pending
-      ? 'Sesion iniciada. El borrador pertenece a otra cuenta y no se modifico.'
-      : successMessage;
+    if (pending) {
+      this.authMessage = 'El borrador pertenece a otra cuenta y no se modificó.';
+    }
   }
 
   /** Muestra el selector después de un inicio de sesión manual. */

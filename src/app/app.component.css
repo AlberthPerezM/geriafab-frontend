@@ -2368,9 +2368,25 @@ textarea:focus {
 .music-player iframe {
   width: 100%;
   height: auto;
+  min-height: 200px;
   aspect-ratio: 16 / 9;
   border: none;
   display: block;
+}
+
+.music-playing-status {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  color: #065f46;
+  background: #f0fdf9;
+  font-size: 12px;
+}
+
+.music-playing-status strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .music-progress {

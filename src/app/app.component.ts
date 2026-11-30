@@ -108,6 +108,11 @@ export class AppComponent implements AfterViewInit {
   showMusicPanel = false;
   musicVolume = 50;
   musicPaused = false;
+  musicTrackTitle = '';
+  musicPlaybackStatus = '';
+  musicPlaybackError = '';
+  private playbackAttempt = 0;
+  private musicFrameReady = false;
   musicElapsed = 0;
   musicDuration = 0;
   musicSeekPreview: number | null = null;
@@ -960,11 +965,16 @@ export class AppComponent implements AfterViewInit {
       } else if (voiceTriggered) {
         const song = this.musicResults[0];
         this.reply = `Encontré «${song.title}». La reproduciré ahora.`;
-        this.speak(this.reply, () => {
-          if (searchId === this.musicSearchId && voiceGeneration === this.voiceGeneration) {
+        const attempt = ++this.playbackAttempt;
+        const startPlayback = () => {
+          window.clearTimeout(fallback);
+          if (searchId === this.musicSearchId && voiceGeneration === this.voiceGeneration &&
+              attempt === this.playbackAttempt) {
             this.playSongAt(0);
           }
-        });
+        };
+        const fallback = window.setTimeout(startPlayback, 6000);
+        this.speak('Encontré música. Voy a reproducirla.', startPlayback);
       }
     } catch (error) {
       if (searchId === this.musicSearchId && (!voiceTriggered || voiceGeneration === this.voiceGeneration)) {
@@ -988,7 +998,6 @@ export class AppComponent implements AfterViewInit {
     if (accepted) {
       this.musicResults = [song];
       this.playSongAt(0);
-      this.reply = `Reproduciendo: ${song.title}.`;
     } else {
       this.reply = 'De acuerdo.';
       this.speak(this.reply);
@@ -1008,6 +1017,9 @@ export class AppComponent implements AfterViewInit {
     this.stopSpeechMouthMotion();
     this.clearInterruptionDetection();
     this.resetMusicProgress();
+    this.musicTrackTitle = this.musicResults[index]?.title ?? '';
+    this.musicPlaybackStatus = 'Cargando música…';
+    this.musicPlaybackError = '';
     this.currentVideoId = videoId;
     this.musicPaused = false;
     this.status = 'reproduciendo música';
@@ -1061,7 +1073,7 @@ export class AppComponent implements AfterViewInit {
       return;
     }
 
-    this.reply = `Reproduciendo: ${song.title}.`;
+    this.reply = `Preparando «${song.title}».`;
     this.playMusic(song.videoId);
   }
 
@@ -1079,6 +1091,7 @@ export class AppComponent implements AfterViewInit {
   }
 
   stopMusic(): void {
+    this.musicPlaybackError = '';
     this.resetMusicProgress();
     this.currentVideoId = '';
     this.currentMusicIndex = -1;
@@ -1115,6 +1128,7 @@ export class AppComponent implements AfterViewInit {
   // El <iframe> terminó de cargar el reproductor: momento ideal para subir el
   // volumen desde el silencio inicial.
   onMusicFrameLoad(): void {
+    this.musicFrameReady = true;
     this.applyVolume();
     const session = ++this.musicProgressSession;
     const subscribe = (attempts: number) => {
@@ -1123,16 +1137,22 @@ export class AppComponent implements AfterViewInit {
         JSON.stringify({ event: 'listening', id: session }),
         this.youtubePlayerOrigin,
       );
+      this.sendPlayerCommand('addEventListener', ['onError']);
       if (attempts > 1 && !this.musicDuration && !this.musicIsLive) {
         window.setTimeout(() => subscribe(attempts - 1), 400);
       }
     };
     subscribe(10);
+    window.setTimeout(() => {
+      if (session === this.musicProgressSession && this.musicPlaybackStatus === 'Cargando música…') {
+        this.tryNextPlayableSong();
+      }
+    }, 15000);
   }
 
   @HostListener('window:message', ['$event'])
   onMusicPlayerMessage(event: MessageEvent): void {
-    if (!this.currentVideoId || event.origin !== this.youtubePlayerOrigin ||
+    if (!this.currentVideoId || !this.musicFrameReady || event.origin !== this.youtubePlayerOrigin ||
         event.source !== this.musicFrame?.nativeElement.contentWindow || typeof event.data !== 'string') return;
 
     let message;
@@ -1141,24 +1161,55 @@ export class AppComponent implements AfterViewInit {
     } catch {
       return;
     }
+    if (message?.event === 'onError' && [2, 5, 100, 101, 150, 153].includes(message.info)) {
+      this.tryNextPlayableSong();
+      return;
+    }
     if (!message || !['infoDelivery', 'initialDelivery'].includes(message.event) || !message.info) return;
 
-    const { videoData, currentTime, duration } = message.info;
+    const { videoData, currentTime, duration, playerState } = message.info;
     if (videoData?.video_id) this.musicProgressVideoId = videoData.video_id;
     if (this.musicProgressVideoId !== this.currentVideoId) return;
 
     if (typeof videoData?.isLive === 'boolean') this.musicIsLive = videoData.isLive;
     if (Number.isFinite(currentTime) && currentTime >= 0) this.musicElapsed = currentTime;
     if (Number.isFinite(duration) && duration > 0) this.musicDuration = duration;
+    if (playerState === 1 || (currentTime > 0 && this.musicPlaybackStatus === 'Cargando música…')) {
+      this.musicPlaybackStatus = 'Reproduciendo música';
+      this.musicPaused = false;
+      if (this.reply === `Preparando «${this.musicTrackTitle}».`) {
+        this.reply = `Reproduciendo: ${this.musicTrackTitle}.`;
+      }
+    } else if (playerState === 2) {
+      this.musicPlaybackStatus = 'En pausa';
+      this.musicPaused = true;
+    } else if (playerState === 0) {
+      this.musicPlaybackStatus = 'Reproducción terminada';
+    }
+  }
+
+  private tryNextPlayableSong(): void {
+    if (!this.currentVideoId) return;
+    const next = this.musicResults[this.currentMusicIndex + 1];
+    if (this.currentMusicIndex >= 0 && next) {
+      this.playSongAt(this.currentMusicIndex + 1);
+      return;
+    }
+    this.stopMusic();
+    this.musicPlaybackError = 'YouTube no pudo reproducir esta pista aquí. Elige otra canción.';
+    if (this.showChatPanel) this.reply = this.musicPlaybackError;
   }
 
   private resetMusicProgress(): void {
+    this.playbackAttempt++;
+    this.musicFrameReady = false;
     this.musicProgressSession++;
     this.musicProgressVideoId = '';
     this.musicElapsed = 0;
     this.musicDuration = 0;
     this.musicSeekPreview = null;
     this.musicIsLive = false;
+    this.musicPlaybackStatus = '';
   }
 
   seekMusic(seconds: number): void {
@@ -1199,6 +1250,7 @@ export class AppComponent implements AfterViewInit {
   pauseMusic(): void {
     if (!this.currentVideoId) return;
     this.musicPaused = true;
+    this.musicPlaybackStatus = 'En pausa';
     this.sendPlayerCommand('pauseVideo');
   }
 
@@ -1226,6 +1278,7 @@ export class AppComponent implements AfterViewInit {
 
   closeMusicPanel(): void {
     this.resetMusicProgress();
+    this.musicPlaybackError = '';
     this.awaitingMusicQuery = false;
     this.musicRecommendation = null;
     this.musicSearchId++;
@@ -2266,7 +2319,7 @@ export class AppComponent implements AfterViewInit {
       this.startSpeechMouthMotion();
       // Activa el reconocimiento paralelo para que una frase humana pueda
       // interrumpir la síntesis sin necesidad de pulsar el botón.
-      this.startInterruptionDetection(650);
+      if (!afterSpeech) this.startInterruptionDetection(650);
     });
     utterance.onpause = () => this.zone.run(() => {
       this.assistantSpeechPhase = 'paused';
@@ -2296,8 +2349,8 @@ export class AppComponent implements AfterViewInit {
       this.scheduleRecognitionRestart(300);
       afterSpeech?.();
     });
-    utterance.onerror = (event) => this.zone.run(() => {
-      const canceled = this.speechInterrupted || event.error === 'canceled' || event.error === 'interrupted';
+    utterance.onerror = () => this.zone.run(() => {
+      const canceled = this.speechInterrupted;
       this.speechInterrupted = false;
       if (isReminder) this.reminderSpeaking = false;
       this.isSpeaking = false;
@@ -2488,6 +2541,7 @@ export class AppComponent implements AfterViewInit {
   }
 
   private interruptSpeech(): void {
+    this.playbackAttempt++;
     this.clearInterruptionDetection();
 
     if (window.speechSynthesis) {

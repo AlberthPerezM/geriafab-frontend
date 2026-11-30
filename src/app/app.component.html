@@ -198,10 +198,13 @@
           </div>
 
           <p class="music-error" *ngIf="musicError && !musicLoading">{{ musicError }}</p>
+          <p class="music-error" role="status" *ngIf="musicPlaybackError">{{ musicPlaybackError }}</p>
 
           <div class="music-player" *ngIf="currentVideoId && currentVideoUrl">
-            <iframe #musicFrame [src]="currentVideoUrl" (load)="onMusicFrameLoad()" allow="autoplay; encrypted-media"
-              allowfullscreen frameborder="0" title="Reproductor"></iframe>
+            <div class="music-playing-status">
+              <strong>{{ musicTrackTitle }}</strong>
+              <span role="status">{{ musicPlaybackStatus }}</span>
+            </div>
             <div class="music-progress" *ngIf="!musicIsLive; else liveMusic">
               <span>{{ formatMusicTime(musicSeekPreview ?? musicElapsed) }}</span>
               <input #musicPosition type="range" min="0" step="any" [max]="musicDuration || 1"
@@ -233,6 +236,8 @@
                 YouTube</a>
               <button type="button" class="stop-btn" (click)="stopMusic()">⏹ Detener</button>
             </div>
+            <iframe #musicFrame [src]="currentVideoUrl" (load)="onMusicFrameLoad()" allow="autoplay; encrypted-media"
+              allowfullscreen frameborder="0" title="Reproductor de YouTube"></iframe>
           </div>
 
           <ul class="music-results" *ngIf="!musicLoading && musicResults.length > 0">

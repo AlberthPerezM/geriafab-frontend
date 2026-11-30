@@ -221,8 +221,7 @@
             </ng-template>
           </ng-template>
 
-          <ul #musicResultsList class="music-results" [class.with-player]="currentVideoId"
-            *ngIf="!musicLoading && musicResults.length > 0">
+          <ul #musicResultsList class="music-results" *ngIf="!musicLoading && musicResults.length > 0">
             <li *ngFor="let song of musicResults; let i = index" class="music-result-item"
               [class.playing]="currentVideoId === song.videoId">
               <button type="button" class="music-result-button" (click)="toggleSongPlayback(song.videoId)"

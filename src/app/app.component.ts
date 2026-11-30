@@ -1024,12 +1024,13 @@ export class AppComponent implements AfterViewInit {
     this.currentVideoId = videoId;
     window.setTimeout(() => {
       const list = this.musicResultsList?.nativeElement;
+      const panel = list?.parentElement;
       const row = list?.querySelector('.music-result-item.playing');
-      if (!list || !row || this.currentVideoId !== videoId) return;
-      const panel = list.getBoundingClientRect();
+      if (!panel || !row || this.currentVideoId !== videoId) return;
+      const bounds = panel.getBoundingClientRect();
       const active = row.getBoundingClientRect();
-      if (active.top < panel.top) list.scrollTop += active.top - panel.top;
-      else if (active.bottom > panel.bottom) list.scrollTop += active.bottom - panel.bottom;
+      if (active.top < bounds.top) panel.scrollTop += active.top - bounds.top;
+      else if (active.bottom > bounds.bottom) panel.scrollTop += active.bottom - bounds.bottom;
     });
     this.musicPaused = false;
     this.status = 'reproduciendo música';

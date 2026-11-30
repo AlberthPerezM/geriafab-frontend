@@ -2486,11 +2486,6 @@ textarea:focus {
   transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
 }
 
-.music-results.with-player {
-  max-height: 200px;
-  overflow-y: auto;
-}
-
 .music-result-button {
   display: flex;
   align-items: center;

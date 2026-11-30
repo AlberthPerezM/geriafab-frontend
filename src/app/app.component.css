@@ -1737,6 +1737,11 @@ textarea:focus {
 
 .panel-music {
   grid-area: music;
+  overflow-y: auto;
+}
+
+.panel-music > * {
+  flex-shrink: 0;
 }
 
 .panel-chat {
@@ -2362,6 +2367,7 @@ textarea:focus {
 
 .music-player iframe {
   width: 100%;
+  height: auto;
   aspect-ratio: 16 / 9;
   border: none;
   display: block;

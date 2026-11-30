@@ -1123,7 +1123,7 @@ export class AppComponent implements AfterViewInit {
         JSON.stringify({ event: 'listening', id: session }),
         this.youtubePlayerOrigin,
       );
-      if (attempts > 1 && !this.musicProgressVideoId) {
+      if (attempts > 1 && !this.musicDuration && !this.musicIsLive) {
         window.setTimeout(() => subscribe(attempts - 1), 400);
       }
     };
@@ -1174,6 +1174,11 @@ export class AppComponent implements AfterViewInit {
     const minutes = Math.floor(total / 60) % 60;
     const rest = String(total % 60).padStart(2, '0');
     return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
+  }
+
+  get musicProgressPercent(): number {
+    if (!this.musicDuration) return 0;
+    return Math.min(100, Math.round((this.musicSeekPreview ?? this.musicElapsed) * 100 / this.musicDuration));
   }
 
   volumeUp(): void {

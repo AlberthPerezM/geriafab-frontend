@@ -12,8 +12,17 @@ export class MusicService {
   constructor(private readonly api: ApiService) {}
 
   async search(query: string, recommend = false): Promise<MusicResult[]> {
-    const params = new URLSearchParams({ q: query });
+    const franchise = /^drag[oó]n\s*ball(?:\s+(?:z kai|z|gt|super|daima|kai))?$/i.test(query);
+    const params = new URLSearchParams({ q: franchise ? `${query} opening` : query });
     if (recommend) params.set('recommend', 'true');
-    return this.api.getJson<MusicResult[]>(`/api/youtube/search?${params}`);
+    const results = await this.api.getJson<MusicResult[]>(`/api/youtube/search?${params}`);
+    return results.filter(({ title }) => {
+      const music = /\b(?:openings?|endings?|banda sonora|soundtrack|ost|cover|audio|lyrics|letra|tema musical)\b/i.test(title);
+      if (/\b(?:pel[ií]cula completa|full(?: length)? movie|saga .*completa|temporada\s*\d*\s*completa)\b/i.test(title)) {
+        return false;
+      }
+      if (franchise || music) return music;
+      return !/\b(?:episodio|cap[ií]tulo|episode)\s*#?\d+\b/i.test(title);
+    });
   }
 }

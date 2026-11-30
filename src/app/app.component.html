@@ -207,11 +207,12 @@
               <input #musicPosition type="range" min="0" step="any" [max]="musicDuration || 1"
                 [value]="musicSeekPreview ?? musicElapsed" [disabled]="!musicDuration"
                 aria-label="Posición de reproducción"
-                [attr.aria-valuetext]="formatMusicTime(musicSeekPreview ?? musicElapsed) + ' / ' + formatMusicTime(musicDuration)"
+                [attr.aria-valuetext]="formatMusicTime(musicSeekPreview ?? musicElapsed) + ' / ' + formatMusicTime(musicDuration) + ' · ' + musicProgressPercent + '%'"
                 (input)="musicSeekPreview = musicPosition.valueAsNumber"
                 (change)="seekMusic(musicPosition.valueAsNumber)"
                 (pointercancel)="musicSeekPreview = null">
               <span>{{ musicDuration ? formatMusicTime(musicDuration) : '–:––' }}</span>
+              <span *ngIf="musicDuration">{{ musicProgressPercent }}%</span>
             </div>
             <ng-template #liveMusic>
               <div class="music-progress">En vivo</div>

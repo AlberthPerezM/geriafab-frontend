@@ -132,6 +132,7 @@ export class AppComponent implements AfterViewInit {
   sessionLoadError = false;
   authSubmitting = false;
   authMode: AuthMode = 'login';
+  private readonly registrationPaused = true;
   authMessage = '';
   googleClientIdConfigured = false;
   readonly showGoogleLogin = false;
@@ -187,6 +188,11 @@ export class AppComponent implements AfterViewInit {
   }
 
   setAuthMode(mode: AuthMode): void {
+    if (mode === 'registro' && this.registrationPaused) {
+      this.authMessage = 'Por el momento no se permiten nuevos registros.';
+      return;
+    }
+
     this.authMode = mode;
     this.authMessage = '';
     this.authForm.password = '';

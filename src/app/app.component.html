@@ -198,12 +198,6 @@
           </div>
 
           <p class="music-error" *ngIf="musicError && !musicLoading">{{ musicError }}</p>
-          <p *ngIf="!musicLoading && !musicError && !musicQuery">{{ musicSearchQuestion }}</p>
-          <div *ngIf="musicRecommendation as song" role="group" aria-label="Canción recomendada">
-            <p>¿Quieres escuchar «{{ song.title }}»?</p>
-            <button type="button" class="primary-button" (click)="confirmMusicRecommendation(true)">Escuchar</button>
-            <button type="button" class="secondary-button" (click)="confirmMusicRecommendation(false)">No, gracias</button>
-          </div>
 
           <div class="music-player" *ngIf="currentVideoId && currentVideoUrl">
             <iframe #musicFrame [src]="currentVideoUrl" (load)="onMusicFrameLoad()" allow="autoplay; encrypted-media"
@@ -318,6 +312,11 @@
             <div class="conv-entry bot-entry" *ngIf="reply && reply !== 'Escribiendo...' && !isThinking">
               <span class="conv-speaker">GeriaBot</span>
               <p>{{ reply }}</p>
+              <div class="recommendation-actions" *ngIf="musicRecommendation as song"
+                role="group" [attr.aria-label]="'Canción recomendada: ' + song.title">
+                <button type="button" class="primary-button" (click)="confirmMusicRecommendation(true)">Escuchar</button>
+                <button type="button" class="secondary-button" (click)="confirmMusicRecommendation(false)">No, gracias</button>
+              </div>
               <button type="button" class="replay-button" (click)="replayLastReply()" *ngIf="!isSpeaking"
                 aria-label="Repetir última respuesta">
                 Repetir

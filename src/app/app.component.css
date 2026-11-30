@@ -1647,6 +1647,12 @@ textarea:focus {
   margin: 0;
 }
 
+.recommendation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .thinking-dots {
   display: inline-flex;
   align-items: center;

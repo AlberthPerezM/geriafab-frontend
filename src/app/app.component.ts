@@ -41,6 +41,8 @@ export class AppComponent implements AfterViewInit {
   private listenIgnoreUntil = 0;
   private speechInterrupted = false;
   private pauseTimer: number | null = null;
+  private readonly speechPauseMs = 1600;
+  private speechFragments: string[] = [];
   private recognitionRestartTimer: number | null = null;
   private interruptionDetectionTimer: number | null = null;
   private speechMouthTimer: number | null = null;
@@ -933,29 +935,30 @@ export class AppComponent implements AfterViewInit {
         if (this.musicRecommendation) {
           this.reply = `Te propongo «${this.musicRecommendation.title}». ¿Quieres escucharla?`;
         } else {
-          this.musicError = 'No encontré una canción para recomendar con esos gustos.';
-          this.reply = this.musicError;
+          this.reply = 'No encontré una canción para recomendar con esos gustos.';
         }
         this.speak(this.reply);
         return;
       }
       this.musicResults = results;
       if (this.musicResults.length === 0) {
-        this.musicError = 'No se encontraron resultados para esa búsqueda.';
-        this.showMusicPanel = true;
-      } else {
-        this.showMusicPanel = true;
+        const message = 'No se encontraron resultados para esa búsqueda.';
         if (voiceTriggered) {
-          this.playSongAt(0);
-          this.reply = `Reproduciendo: ${this.musicResults[0].title}.`;
+          this.reply = message;
+          this.speak(this.reply);
+        } else {
+          this.musicError = message;
         }
+      } else if (voiceTriggered) {
+        this.playSongAt(0);
       }
     } catch (error) {
       if (searchId === this.musicSearchId && (!voiceTriggered || voiceGeneration === this.voiceGeneration)) {
-        this.musicError = this.api.errorMessage(error, 'Error al conectar con YouTube. Verifica tu conexión.');
-        if (recommend) {
+        if (voiceTriggered) {
           this.reply = 'No pude buscar una canción en YouTube.';
           this.speak(this.reply);
+        } else {
+          this.musicError = this.api.errorMessage(error, 'Error al conectar con YouTube. Verifica tu conexión.');
         }
       }
     } finally {
@@ -1601,9 +1604,11 @@ export class AppComponent implements AfterViewInit {
     recognition.lang = 'es-ES';
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
-    recognition.continuous = false;
+    recognition.continuous = purpose === 'conversation';
     let interruptionSpeechStartedAt = 0;
+    let finalizedResults = 0;
     recognition.onspeechstart = () => this.zone.run(() => {
+      if (this.recognition !== recognition) return;
       if (purpose === 'interruption') {
         interruptionSpeechStartedAt = Date.now();
         return;
@@ -1611,13 +1616,15 @@ export class AppComponent implements AfterViewInit {
       this.handleUserSpeechStart();
     });
     recognition.onspeechend = () => this.zone.run(() => {
-      if (purpose !== 'interruption') this.handleUserSpeechPause();
+      if (this.recognition === recognition && purpose === 'conversation') this.handleUserSpeechPause();
     });
     recognition.onaudioend = () => this.zone.run(() => {
-      if (purpose !== 'interruption') this.handleUserSpeechEnd();
+      if (this.recognition === recognition && purpose === 'conversation' && this.speechFragments.length) {
+        this.handleUserSpeechPause();
+      }
     });
     recognition.onresult = (event) => this.zone.run(() => {
-      if (Date.now() < this.listenIgnoreUntil) {
+      if (this.recognition !== recognition || !this.conversationEnabled || Date.now() < this.listenIgnoreUntil) {
         return;
       }
 
@@ -1638,10 +1645,10 @@ export class AppComponent implements AfterViewInit {
           return;
         }
         if (result.isFinal !== false && this.isHumanInterruption(text, alternative.confidence, speechDuration)) {
-          this.transcript = text;
           this.stopRecognition(false);
           this.interruptSpeech();
-          void this.sendPromptToBackend(text);
+          this.speechFragments.push(text);
+          this.handleUserSpeechPause();
         }
         return;
       }
@@ -1650,63 +1657,20 @@ export class AppComponent implements AfterViewInit {
         return;
       }
 
-      const result = event.results[event.results.length - 1];
-      if (result.isFinal === false) {
-        this.handleUserSpeechStart();
-        return;
-      }
-
-      const text = result[0].transcript.trim();
-      if (!text) {
-        return;
-      }
-
-      // Modo comando durante la reproducción: aceptamos órdenes de música
-      // (control, buscar otra, por número…) y de conversación. Todo lo demás
-      // (la letra de la canción captada por el micro) se descarta y seguimos
-      // escuchando, sin llamar al asistente. Ignoramos 'open' porque el panel
-      // ya está abierto.
-      if (this.currentVideoId) {
-        if (this.isCloseAnyWindowCommand(text)) {
-          this.handleUserSpeechEnd();
-          this.transcript = text;
-          this.stopRecognition(false);
-          this.closeEveryOpenWindow();
-          this.reply = 'Listo, cerré la ventana.';
-          this.speak(this.reply);
+      while (finalizedResults < event.results.length) {
+        const result = event.results[finalizedResults];
+        if (result.isFinal === false) {
+          this.handleUserSpeechStart();
           return;
         }
-        const contactsCommand = this.detectContactsCommand(text);
-        const command = contactsCommand ? null : this.detectMusicCommand(text);
-        const chatCommand = this.detectChatCommand(text);
-        const isActionable = command !== null && command.type !== 'open';
-
-        if (!isActionable && !chatCommand && !contactsCommand) {
-          this.scheduleRecognitionRestart(250);
-          return;
-        }
-
-        this.handleUserSpeechEnd();
-        this.transcript = text;
-        this.stopRecognition(false);
-        if (contactsCommand) {
-          this.handleContactsCommand(contactsCommand);
-        } else if (command !== null && isActionable) {
-          this.handleMusicCommand(command);
-        } else if (chatCommand) {
-          this.handleChatCommand(chatCommand);
-        }
-        return;
+        finalizedResults++;
+        const fragment = result[0].transcript.trim();
+        if (fragment) this.speechFragments.push(fragment);
       }
-
-      this.handleUserSpeechEnd();
-      this.transcript = text;
-      this.isThinking = true;
-      this.status = 'pensando';
-      this.stopRecognition(false);
-      void this.sendPromptToBackend(text);
+      if (this.speechFragments.length) this.handleUserSpeechPause();
     });
     recognition.onend = () => this.zone.run(() => {
+      if (this.recognition !== recognition) return;
       this.recognizing = false;
       if (this.recognition === recognition) {
         this.recognition = null;
@@ -1726,7 +1690,7 @@ export class AppComponent implements AfterViewInit {
       }
 
       if (this.conversationEnabled && !this.isSpeaking && !this.isThinking) {
-        this.status = 'escuchando';
+        if (this.speechFragments.length && this.pauseTimer === null) this.handleUserSpeechPause();
         this.scheduleRecognitionRestart(250);
         return;
       }
@@ -1739,6 +1703,7 @@ export class AppComponent implements AfterViewInit {
       this.status = this.conversationEnabled ? 'listo para escuchar' : 'microfono apagado';
     });
     recognition.onerror = (event) => this.zone.run(() => {
+      if (this.recognition !== recognition) return;
       const error = (event as { error?: string }).error ?? '';
       if (error !== 'no-speech' && error !== 'aborted') {
         console.error('Recognition error', event);
@@ -1761,7 +1726,8 @@ export class AppComponent implements AfterViewInit {
       }
 
       if (this.conversationEnabled && !this.isSpeaking && !this.isThinking) {
-        this.status = error === 'no-speech' ? 'listo para escuchar' : 'escuchando';
+        if (this.speechFragments.length && this.pauseTimer === null) this.handleUserSpeechPause();
+        if (!this.speechFragments.length) this.status = 'listo para escuchar';
         this.scheduleRecognitionRestart(error === 'no-speech' ? 900 : 500);
         return;
       }
@@ -1778,8 +1744,12 @@ export class AppComponent implements AfterViewInit {
   }
 
   private stopRecognition(updateStatus = true): void {
+    const recognition = this.recognition;
+    this.recognition = null;
+    this.clearPauseTimer();
+    this.speechFragments = [];
     try {
-      this.recognition?.stop();
+      recognition?.stop();
     } catch {
       // Some browsers throw if stop is called after recognition has already ended.
     }
@@ -1815,6 +1785,7 @@ export class AppComponent implements AfterViewInit {
     this.clearRecognitionRestart();
     this.clearInterruptionDetection();
     this.clearPauseTimer();
+    this.speechFragments = [];
 
     const activeRecognition = this.recognition;
     this.recognition = null;
@@ -1901,17 +1872,33 @@ export class AppComponent implements AfterViewInit {
     this.userSpeechPhase = 'paused';
     this.status = 'pausa detectada';
     this.clearPauseTimer();
-    this.pauseTimer = window.setTimeout(() => this.handleUserSpeechEnd(), 700);
+    this.pauseTimer = window.setTimeout(() => this.submitRecognizedSpeech(), this.speechPauseMs);
   }
 
-  private handleUserSpeechEnd(): void {
-    if (this.isSpeaking || this.isThinking) {
-      return;
+  private submitRecognizedSpeech(): void {
+    this.clearPauseTimer();
+    const text = this.speechFragments.join(' ');
+    this.speechFragments = [];
+    if (!this.conversationEnabled || this.isSpeaking || this.isThinking) return;
+
+    this.userSpeechPhase = 'ended';
+    if (!text) return;
+
+    // Durante la reproducción se aceptan comandos, para evitar procesar la letra de la canción.
+    if (this.currentVideoId) {
+      const musicCommand = this.detectMusicCommand(text);
+      if (!this.isCloseAnyWindowCommand(text) && !this.detectContactsCommand(text) &&
+          !this.detectChatCommand(text) && (!musicCommand || musicCommand.type === 'open')) {
+        this.userSpeechPhase = 'idle';
+        this.status = 'escuchando';
+        this.scheduleRecognitionRestart(250);
+        return;
+      }
     }
 
-    this.clearPauseTimer();
-    this.userSpeechPhase = 'ended';
-    this.status = 'frase terminada';
+    this.transcript = text;
+    this.stopRecognition(false);
+    void this.sendPromptToBackend(text);
   }
 
   private clearPauseTimer(): void {
@@ -2046,6 +2033,7 @@ export class AppComponent implements AfterViewInit {
 
   private handleMusicCommand(musicCommand: MusicCommand): void {
     this.showMusicPanel = true;
+    this.openChatPanel();
     // Un comando de música nunca debe quedar en estado "pensando".
     this.isThinking = false;
 
@@ -2139,6 +2127,7 @@ export class AppComponent implements AfterViewInit {
           this.reply = this.musicSearchQuestion;
           this.speak(this.reply);
         } else {
+          this.reply = '';
           void this.searchMusic(query, true, true);
         }
         return;

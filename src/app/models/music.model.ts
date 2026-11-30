@@ -5,6 +5,7 @@ export type MusicResult = {
   title: string;
   channel: string;
   thumbnail: string;
+  duration?: string | null;
 };
 
 export type YouTubeSearchResponse = {

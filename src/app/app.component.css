@@ -2528,6 +2528,13 @@ textarea:focus {
   text-overflow: ellipsis;
 }
 
+.music-duration {
+  color: #0f766e;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .play-icon {
   color: #d1d5db;
   flex-shrink: 0;

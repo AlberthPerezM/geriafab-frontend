@@ -950,7 +950,13 @@ export class AppComponent implements AfterViewInit {
           this.musicError = message;
         }
       } else if (voiceTriggered) {
-        this.playSongAt(0);
+        const song = this.musicResults[0];
+        this.reply = `Encontré «${song.title}». La reproduciré ahora.`;
+        this.speak(this.reply, () => {
+          if (searchId === this.musicSearchId && voiceGeneration === this.voiceGeneration) {
+            this.playSongAt(0);
+          }
+        });
       }
     } catch (error) {
       if (searchId === this.musicSearchId && (!voiceTriggered || voiceGeneration === this.voiceGeneration)) {
@@ -2139,13 +2145,7 @@ export class AppComponent implements AfterViewInit {
         return;
 
       case 'search':
-        this.reply = `Abriré la ventana de música y buscaré: ${musicCommand.query}.`;
-        // La búsqueda no debe depender de que termine la voz sintetizada. Si el
-        // usuario interrumpe el mensaje de confirmación, `speak` no ejecuta su
-        // callback y antes la primera petición quedaba solo con el panel abierto.
-        // Iniciamos ambas acciones en paralelo para que los resultados aparezcan
-        // con la primera orden de voz.
-        this.speak(this.reply);
+        this.reply = 'Buscando música…';
         void this.searchMusic(musicCommand.query, true);
         return;
     }
@@ -2218,12 +2218,13 @@ export class AppComponent implements AfterViewInit {
 
       this.assistantSpeechPhase = 'ended';
       this.listenIgnoreUntil = Date.now() + 250;
-      afterSpeech?.();
-
       this.status = this.conversationEnabled ? 'escuchando' : 'microfono apagado';
       this.scheduleRecognitionRestart(300);
+      afterSpeech?.();
     });
-    utterance.onerror = () => this.zone.run(() => {
+    utterance.onerror = (event) => this.zone.run(() => {
+      const canceled = this.speechInterrupted || event.error === 'canceled' || event.error === 'interrupted';
+      this.speechInterrupted = false;
       if (isReminder) this.reminderSpeaking = false;
       this.isSpeaking = false;
       this.stopSpeechMouthMotion();
@@ -2231,7 +2232,7 @@ export class AppComponent implements AfterViewInit {
       this.assistantSpeechPhase = 'ended';
       this.status = this.conversationEnabled ? 'listo para escuchar' : 'microfono apagado';
       this.scheduleRecognitionRestart(250);
-      afterSpeech?.();
+      if (!canceled) afterSpeech?.();
     });
 
     speechSynthesis.cancel();

@@ -231,6 +231,7 @@
               <div class="music-result-info">
                 <strong class="music-title">{{ song.title }}</strong>
                 <span class="music-channel">{{ song.channel }}</span>
+                <span class="music-duration" *ngIf="song.duration">{{ song.duration }}</span>
               </div>
               <button type="button" class="play-icon" (click)="toggleSongPlayback(song.videoId, $event)"
                 [attr.aria-label]="currentVideoId === song.videoId ? (musicPaused ? 'Reanudar ' : 'Pausar ') + song.title : 'Reproducir ' + song.title">

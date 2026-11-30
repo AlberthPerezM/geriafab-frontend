@@ -2367,6 +2367,23 @@ textarea:focus {
   display: block;
 }
 
+.music-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #f0fdf9;
+  color: #065f46;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.music-progress input {
+  flex: 1;
+  min-width: 0;
+  accent-color: #0f766e;
+}
+
 .music-player-controls {
   display: flex;
   align-items: center;

@@ -202,6 +202,20 @@
           <div class="music-player" *ngIf="currentVideoId && currentVideoUrl">
             <iframe #musicFrame [src]="currentVideoUrl" (load)="onMusicFrameLoad()" allow="autoplay; encrypted-media"
               allowfullscreen frameborder="0" title="Reproductor"></iframe>
+            <div class="music-progress" *ngIf="!musicIsLive; else liveMusic">
+              <span>{{ formatMusicTime(musicSeekPreview ?? musicElapsed) }}</span>
+              <input #musicPosition type="range" min="0" step="any" [max]="musicDuration || 1"
+                [value]="musicSeekPreview ?? musicElapsed" [disabled]="!musicDuration"
+                aria-label="Posición de reproducción"
+                [attr.aria-valuetext]="formatMusicTime(musicSeekPreview ?? musicElapsed) + ' / ' + formatMusicTime(musicDuration)"
+                (input)="musicSeekPreview = musicPosition.valueAsNumber"
+                (change)="seekMusic(musicPosition.valueAsNumber)"
+                (pointercancel)="musicSeekPreview = null">
+              <span>{{ musicDuration ? formatMusicTime(musicDuration) : '–:––' }}</span>
+            </div>
+            <ng-template #liveMusic>
+              <div class="music-progress">En vivo</div>
+            </ng-template>
             <div class="music-player-controls">
               <button type="button" class="ctrl-btn" (click)="volumeDown()" aria-label="Bajar volumen"
                 title="Bajar volumen">🔉 −</button>

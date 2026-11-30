@@ -1,5 +1,6 @@
 ﻿import { AfterViewInit, Component, ElementRef, NgZone, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { HostListener } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { environment } from '../environments/environment';
@@ -107,6 +108,13 @@ export class AppComponent implements AfterViewInit {
   showMusicPanel = false;
   musicVolume = 50;
   musicPaused = false;
+  musicElapsed = 0;
+  musicDuration = 0;
+  musicSeekPreview: number | null = null;
+  musicIsLive = false;
+  private musicProgressVideoId = '';
+  private musicProgressSession = 0;
+  private readonly youtubePlayerOrigin = 'https://www.youtube.com';
   showChatPanel = false;
   showContactsPanel = false;
   activeReminder: { title: string; message: string; time: string } | null = null;
@@ -999,6 +1007,7 @@ export class AppComponent implements AfterViewInit {
     this.isThinking = false;
     this.stopSpeechMouthMotion();
     this.clearInterruptionDetection();
+    this.resetMusicProgress();
     this.currentVideoId = videoId;
     this.musicPaused = false;
     this.status = 'reproduciendo música';
@@ -1070,6 +1079,7 @@ export class AppComponent implements AfterViewInit {
   }
 
   stopMusic(): void {
+    this.resetMusicProgress();
     this.currentVideoId = '';
     this.currentMusicIndex = -1;
     this.musicPaused = false;
@@ -1080,7 +1090,7 @@ export class AppComponent implements AfterViewInit {
   private sendPlayerCommand(func: string, args: unknown[] = []): void {
     const win = this.musicFrame?.nativeElement?.contentWindow;
     if (!win) return;
-    win.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+    win.postMessage(JSON.stringify({ event: 'command', func, args }), this.youtubePlayerOrigin);
   }
 
   // Aplica el volumen elegido y quita el silencio inicial. El reproductor
@@ -1106,6 +1116,64 @@ export class AppComponent implements AfterViewInit {
   // volumen desde el silencio inicial.
   onMusicFrameLoad(): void {
     this.applyVolume();
+    const session = ++this.musicProgressSession;
+    const subscribe = (attempts: number) => {
+      if (session !== this.musicProgressSession || !this.currentVideoId) return;
+      this.musicFrame?.nativeElement.contentWindow?.postMessage(
+        JSON.stringify({ event: 'listening', id: session }),
+        this.youtubePlayerOrigin,
+      );
+      if (attempts > 1 && !this.musicProgressVideoId) {
+        window.setTimeout(() => subscribe(attempts - 1), 400);
+      }
+    };
+    subscribe(10);
+  }
+
+  @HostListener('window:message', ['$event'])
+  onMusicPlayerMessage(event: MessageEvent): void {
+    if (!this.currentVideoId || event.origin !== this.youtubePlayerOrigin ||
+        event.source !== this.musicFrame?.nativeElement.contentWindow || typeof event.data !== 'string') return;
+
+    let message;
+    try {
+      message = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (!message || !['infoDelivery', 'initialDelivery'].includes(message.event) || !message.info) return;
+
+    const { videoData, currentTime, duration } = message.info;
+    if (videoData?.video_id) this.musicProgressVideoId = videoData.video_id;
+    if (this.musicProgressVideoId !== this.currentVideoId) return;
+
+    if (typeof videoData?.isLive === 'boolean') this.musicIsLive = videoData.isLive;
+    if (Number.isFinite(currentTime) && currentTime >= 0) this.musicElapsed = currentTime;
+    if (Number.isFinite(duration) && duration > 0) this.musicDuration = duration;
+  }
+
+  private resetMusicProgress(): void {
+    this.musicProgressSession++;
+    this.musicProgressVideoId = '';
+    this.musicElapsed = 0;
+    this.musicDuration = 0;
+    this.musicSeekPreview = null;
+    this.musicIsLive = false;
+  }
+
+  seekMusic(seconds: number): void {
+    this.musicSeekPreview = null;
+    if (!this.musicDuration || this.musicIsLive || !Number.isFinite(seconds)) return;
+    this.musicElapsed = Math.min(this.musicDuration, Math.max(0, seconds));
+    this.sendPlayerCommand('seekTo', [this.musicElapsed, true]);
+  }
+
+  formatMusicTime(seconds: number): string {
+    const total = Math.floor(seconds);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor(total / 60) % 60;
+    const rest = String(total % 60).padStart(2, '0');
+    return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
   }
 
   volumeUp(): void {
@@ -1152,6 +1220,7 @@ export class AppComponent implements AfterViewInit {
   }
 
   closeMusicPanel(): void {
+    this.resetMusicProgress();
     this.awaitingMusicQuery = false;
     this.musicRecommendation = null;
     this.musicSearchId++;
@@ -1272,7 +1341,7 @@ export class AppComponent implements AfterViewInit {
       // Arranca en silencio (mute=1) para no reventar los oídos; en cuanto el
       // reproductor está listo subimos suave al volumen elegido (ver applyVolume).
       this.cachedVideoUrl = this.sanitizer.bypassSecurityTrustResourceUrl(
-        `https://www.youtube.com/embed/${this.currentVideoId}?autoplay=1&enablejsapi=1&playsinline=1&mute=1`
+        `${this.youtubePlayerOrigin}/embed/${this.currentVideoId}?autoplay=1&enablejsapi=1&playsinline=1&mute=1&origin=${encodeURIComponent(window.location.origin)}`
       );
     }
     return this.cachedVideoUrl;

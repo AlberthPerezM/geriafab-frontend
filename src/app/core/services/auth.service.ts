@@ -47,6 +47,14 @@ export class AuthService {
     return this.api.getJson<{ user: AuthUser }>('/api/auth/me');
   }
 
+  verifyCurrentPassword(currentPassword: string): Promise<{ ok: boolean }> {
+    return this.api.postJson('/api/auth/password/verify', { currentPassword });
+  }
+
+  changePassword(currentPassword: string, newPassword: string): Promise<{ ok: boolean }> {
+    return this.api.putJson('/api/auth/password', { currentPassword, newPassword });
+  }
+
   async login(email: string, password: string): Promise<AuthUser> {
     const session = await this.api.postJson<{ token: string; user: AuthUser }>(
       '/api/auth/login',

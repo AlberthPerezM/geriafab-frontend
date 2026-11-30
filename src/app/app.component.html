@@ -73,6 +73,46 @@
 
   <ng-container *ngIf="!sessionLoading && !sessionLoadError && isAuthenticated">
     <p *ngIf="authMessage" role="status" class="auth-message">{{ authMessage }}</p>
+    <dialog #accountDialog class="account-dialog" aria-labelledby="accountTitle"
+      (close)="resetAccountPassword()" (cancel)="accountPasswordSubmitting ? $event.preventDefault() : null">
+      <div class="settings-lock-card">
+        <h2 id="accountTitle">Mi cuenta</h2>
+        <p>{{ authUser?.email }}</p>
+        <form *ngIf="accountPasswordStep !== 'done'" class="account-form" (ngSubmit)="submitAccountPassword(accountDialog)"
+          #passwordForm="ngForm">
+          <label *ngIf="accountPasswordStep === 'verify'">
+            Contraseña actual
+            <input type="password" name="currentPassword" [(ngModel)]="accountPassword.current"
+              autocomplete="current-password" [readOnly]="accountPasswordSubmitting" required autofocus>
+          </label>
+          <ng-container *ngIf="accountPasswordStep === 'change'">
+            <label>
+              Nueva contraseña
+              <input type="password" name="newPassword" [(ngModel)]="accountPassword.next"
+                autocomplete="new-password" [readOnly]="accountPasswordSubmitting" required minlength="6" data-account-focus>
+              <small>Usa al menos 6 caracteres.</small>
+            </label>
+            <label>
+              Confirma la nueva contraseña
+              <input type="password" name="confirmNewPassword" [(ngModel)]="accountPassword.confirmation"
+                autocomplete="new-password" [readOnly]="accountPasswordSubmitting" required>
+            </label>
+          </ng-container>
+          <p *ngIf="accountPasswordError" class="auth-message" role="alert">{{ accountPasswordError }}</p>
+          <div class="settings-lock-actions">
+            <button type="button" class="secondary-button" (click)="accountDialog.close()"
+              [disabled]="accountPasswordSubmitting">Cancelar</button>
+            <button type="submit" class="primary-button" [disabled]="accountPasswordSubmitting || passwordForm.invalid">
+              {{ accountPasswordSubmitting ? 'Procesando…' : accountPasswordStep === 'verify' ? 'Continuar' : 'Guardar contraseña' }}
+            </button>
+          </div>
+        </form>
+        <ng-container *ngIf="accountPasswordStep === 'done'">
+          <p class="saved-message" role="status">Tu contraseña se actualizó.</p>
+          <button type="button" class="primary-button" (click)="accountDialog.close()" data-account-focus>Cerrar</button>
+        </ng-container>
+      </div>
+    </dialog>
     <section *ngIf="!settingsOpen && !managerOpen && !profileSelectionOpen" class="app-shell voice-stage">
       <header class="topbar">
         <div class="topbar-context">
@@ -380,7 +420,11 @@
           <img src="geriafab-logo.png" alt="">
           <span>GeriaBot</span>
         </div>
-        <button type="button" class="logout-button" (click)="requestLogoutAccess()">Salir</button>
+        <div class="account-actions">
+          <button *ngIf="authUser?.provider === 'email'" type="button" class="secondary-button"
+            (click)="accountDialog.showModal()">Mi cuenta</button>
+          <button type="button" class="logout-button" (click)="requestLogoutAccess()">Salir</button>
+        </div>
       </header>
 
       <div class="profile-selection-content">
@@ -509,7 +553,11 @@
             <p class="eyebrow">Panel del apoderado</p>
             <h2>Ficha del adulto mayor</h2>
           </div>
-          <button type="button" class="secondary-button" (click)="closeSettings()">Cerrar</button>
+          <div class="account-actions">
+            <button *ngIf="!profiles.length && authUser?.provider === 'email'" type="button" class="secondary-button"
+              (click)="accountDialog.showModal()">Mi cuenta</button>
+            <button type="button" class="secondary-button" (click)="closeSettings()">Cerrar</button>
+          </div>
         </div>
 
         <aside class="profile-preview">

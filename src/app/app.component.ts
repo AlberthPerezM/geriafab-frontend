@@ -143,6 +143,10 @@ export class AppComponent implements AfterViewInit {
     password: '',
     confirmPassword: '',
   };
+  accountPasswordStep: 'verify' | 'change' | 'done' = 'verify';
+  accountPasswordSubmitting = false;
+  accountPasswordError = '';
+  accountPassword = { current: '', next: '', confirmation: '' };
 
   constructor(
     private readonly sanitizer: DomSanitizer,
@@ -214,6 +218,40 @@ export class AppComponent implements AfterViewInit {
     }
 
     void this.registerWithEmail();
+  }
+
+  resetAccountPassword(): void {
+    this.accountPasswordStep = 'verify';
+    this.accountPasswordError = '';
+    this.accountPassword = { current: '', next: '', confirmation: '' };
+  }
+
+  async submitAccountPassword(dialog: HTMLDialogElement): Promise<void> {
+    if (this.accountPasswordSubmitting || this.accountPasswordStep === 'done') return;
+
+    const { current, next, confirmation } = this.accountPassword;
+    if (this.accountPasswordStep === 'change' && next !== confirmation) {
+      this.accountPasswordError = 'Las contraseñas nuevas no coinciden.';
+      return;
+    }
+
+    this.accountPasswordSubmitting = true;
+    this.accountPasswordError = '';
+    try {
+      if (this.accountPasswordStep === 'verify') {
+        await this.auth.verifyCurrentPassword(current);
+        this.accountPasswordStep = 'change';
+      } else {
+        await this.auth.changePassword(current, next);
+        this.accountPassword = { current: '', next: '', confirmation: '' };
+        this.accountPasswordStep = 'done';
+      }
+      window.requestAnimationFrame(() => dialog.querySelector<HTMLElement>('[data-account-focus]')?.focus());
+    } catch (error) {
+      this.accountPasswordError = this.api.errorMessage(error, 'No se pudo completar la solicitud.');
+    } finally {
+      this.accountPasswordSubmitting = false;
+    }
   }
 
   async signInWithGoogle(): Promise<void> {

@@ -200,9 +200,8 @@
           <p class="music-error" *ngIf="musicError && !musicLoading">{{ musicError }}</p>
           <p class="music-error" role="status" *ngIf="musicPlaybackError">{{ musicPlaybackError }}</p>
 
-          <div class="music-player" *ngIf="currentVideoId && currentVideoUrl">
+          <ng-template #musicPlaybackProgress>
             <div class="music-playing-status">
-              <strong>{{ musicTrackTitle }}</strong>
               <span role="status">{{ musicPlaybackStatus }}</span>
             </div>
             <div class="music-progress" *ngIf="!musicIsLive; else liveMusic">
@@ -220,6 +219,46 @@
             <ng-template #liveMusic>
               <div class="music-progress">En vivo</div>
             </ng-template>
+          </ng-template>
+
+          <ul #musicResultsList class="music-results" [class.with-player]="currentVideoId"
+            *ngIf="!musicLoading && musicResults.length > 0">
+            <li *ngFor="let song of musicResults; let i = index" class="music-result-item"
+              [class.playing]="currentVideoId === song.videoId">
+              <button type="button" class="music-result-button" (click)="toggleSongPlayback(song.videoId)"
+                [attr.aria-label]="currentVideoId === song.videoId ? (musicPaused ? 'Reanudar ' : 'Pausar ') + song.title : 'Reproducir ' + song.title">
+                <span class="music-num">{{ i + 1 }}</span>
+                <img class="music-thumb" [src]="song.thumbnail" [alt]="song.title" loading="lazy">
+                <span class="music-result-info">
+                  <strong class="music-title">{{ song.title }}</strong>
+                  <span class="music-channel">{{ song.channel }}</span>
+                  <span class="music-duration" *ngIf="song.duration">{{ song.duration }}</span>
+                </span>
+                <span class="play-icon" aria-hidden="true">
+                  <svg *ngIf="currentVideoId !== song.videoId || musicPaused" width="16" height="16" viewBox="0 0 24 24"
+                    fill="currentColor">
+                    <polygon points="5,3 19,12 5,21" />
+                  </svg>
+                  <svg *ngIf="currentVideoId === song.videoId && !musicPaused" width="16" height="16" viewBox="0 0 24 24"
+                    fill="currentColor">
+                    <rect x="6" y="4" width="4" height="16" />
+                    <rect x="14" y="4" width="4" height="16" />
+                  </svg>
+                </span>
+              </button>
+              <ng-container *ngIf="currentVideoId === song.videoId">
+                <ng-container *ngTemplateOutlet="musicPlaybackProgress"></ng-container>
+              </ng-container>
+            </li>
+          </ul>
+
+          <div class="music-player" *ngIf="currentVideoId && currentVideoUrl">
+            <ng-container *ngIf="!activeMusicResultVisible">
+              <strong class="music-playing-status">{{ musicTrackTitle }}</strong>
+              <ng-container *ngTemplateOutlet="musicPlaybackProgress"></ng-container>
+            </ng-container>
+            <iframe #musicFrame [src]="currentVideoUrl" (load)="onMusicFrameLoad()" allow="autoplay; encrypted-media"
+              allowfullscreen frameborder="0" title="Reproductor de YouTube"></iframe>
             <div class="music-player-controls">
               <button type="button" class="ctrl-btn" (click)="volumeDown()" aria-label="Bajar volumen"
                 title="Bajar volumen">🔉 −</button>
@@ -236,37 +275,7 @@
                 YouTube</a>
               <button type="button" class="stop-btn" (click)="stopMusic()">⏹ Detener</button>
             </div>
-            <iframe #musicFrame [src]="currentVideoUrl" (load)="onMusicFrameLoad()" allow="autoplay; encrypted-media"
-              allowfullscreen frameborder="0" title="Reproductor de YouTube"></iframe>
           </div>
-
-          <ul class="music-results" *ngIf="!musicLoading && musicResults.length > 0">
-            <li *ngFor="let song of musicResults; let i = index" class="music-result-item"
-              [class.playing]="currentVideoId === song.videoId" (click)="toggleSongPlayback(song.videoId)"
-              (keydown.enter)="toggleSongPlayback(song.videoId)" (keydown.space)="toggleSongPlayback(song.videoId); $event.preventDefault()"
-              role="button" tabindex="0"
-              [attr.aria-label]="currentVideoId === song.videoId ? (musicPaused ? 'Reanudar ' : 'Pausar ') + song.title : 'Reproducir ' + song.title">
-              <span class="music-num">{{ i + 1 }}</span>
-              <img class="music-thumb" [src]="song.thumbnail" [alt]="song.title" loading="lazy">
-              <div class="music-result-info">
-                <strong class="music-title">{{ song.title }}</strong>
-                <span class="music-channel">{{ song.channel }}</span>
-                <span class="music-duration" *ngIf="song.duration">{{ song.duration }}</span>
-              </div>
-              <button type="button" class="play-icon" (click)="toggleSongPlayback(song.videoId, $event)"
-                [attr.aria-label]="currentVideoId === song.videoId ? (musicPaused ? 'Reanudar ' : 'Pausar ') + song.title : 'Reproducir ' + song.title">
-                <svg *ngIf="currentVideoId !== song.videoId || musicPaused" width="16" height="16" viewBox="0 0 24 24"
-                  fill="currentColor">
-                  <polygon points="5,3 19,12 5,21" />
-                </svg>
-                <svg *ngIf="currentVideoId === song.videoId && !musicPaused" width="16" height="16" viewBox="0 0 24 24"
-                  fill="currentColor">
-                  <rect x="6" y="4" width="4" height="16" />
-                  <rect x="14" y="4" width="4" height="16" />
-                </svg>
-              </button>
-            </li>
-          </ul>
 
         </div><!-- /panel-music -->
 

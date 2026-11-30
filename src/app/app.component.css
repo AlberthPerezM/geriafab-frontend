@@ -2344,17 +2344,6 @@ textarea:focus {
   border: 1px solid #fecaca;
 }
 
-.music-hint {
-  color: #6b7280;
-  font-size: 13px;
-  margin: 0;
-  line-height: 1.6;
-  padding: 10px 14px;
-  background: #f9fafb;
-  border-radius: 10px;
-  text-align: center;
-}
-
 /* Player */
 .music-player {
   display: flex;
@@ -2383,7 +2372,8 @@ textarea:focus {
   font-size: 12px;
 }
 
-.music-playing-status strong {
+.music-player > strong.music-playing-status {
+  display: block;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -2490,16 +2480,35 @@ textarea:focus {
 }
 
 .music-result-item {
+  background: #f9fafb;
+  border: 1.5px solid #e5e7eb;
+  border-radius: 12px;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.music-results.with-player {
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.music-result-button {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  background: #f9fafb;
-  border: 1.5px solid #e5e7eb;
-  border-radius: 12px;
+  width: 100%;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
-  user-select: none;
+  font: inherit;
+  text-align: left;
+}
+
+.music-result-item .music-playing-status,
+.music-result-item .music-progress {
+  background: transparent;
+  padding: 0 10px 7px;
 }
 
 .music-result-item:hover {
@@ -2582,19 +2591,10 @@ textarea:focus {
   justify-content: center;
   width: 32px;
   height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  cursor: pointer;
   transition: color 0.15s;
 }
 
-.play-icon:hover {
-  background: #d1fae5;
-}
-
-.play-icon:focus-visible {
+.music-result-button:focus-visible {
   outline: 3px solid #5eead4;
   outline-offset: 2px;
 }

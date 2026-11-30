@@ -33,6 +33,7 @@ import { ApiService, AuthService, MusicService, ProfileService } from './core/se
 export class AppComponent implements AfterViewInit {
   @ViewChild('googleButton') private googleButton?: ElementRef<HTMLDivElement>;
   @ViewChild('musicFrame') private musicFrame?: ElementRef<HTMLIFrameElement>;
+  @ViewChild('musicResultsList') private musicResultsList?: ElementRef<HTMLUListElement>;
 
   private readonly apiUrl = `${environment.apiBaseUrl}/api/gemini`;
   private recognition: SpeechRecognitionInstance | null = null;
@@ -1021,6 +1022,15 @@ export class AppComponent implements AfterViewInit {
     this.musicPlaybackStatus = 'Cargando música…';
     this.musicPlaybackError = '';
     this.currentVideoId = videoId;
+    window.setTimeout(() => {
+      const list = this.musicResultsList?.nativeElement;
+      const row = list?.querySelector('.music-result-item.playing');
+      if (!list || !row || this.currentVideoId !== videoId) return;
+      const panel = list.getBoundingClientRect();
+      const active = row.getBoundingClientRect();
+      if (active.top < panel.top) list.scrollTop += active.top - panel.top;
+      else if (active.bottom > panel.bottom) list.scrollTop += active.bottom - panel.bottom;
+    });
     this.musicPaused = false;
     this.status = 'reproduciendo música';
     // El video arranca en silencio; subimos al volumen cómodo cuando cargue.
@@ -1230,6 +1240,10 @@ export class AppComponent implements AfterViewInit {
   get musicProgressPercent(): number {
     if (!this.musicDuration) return 0;
     return Math.min(100, Math.round((this.musicSeekPreview ?? this.musicElapsed) * 100 / this.musicDuration));
+  }
+
+  get activeMusicResultVisible(): boolean {
+    return !this.musicLoading && this.musicResults.some(song => song.videoId === this.currentVideoId);
   }
 
   volumeUp(): void {

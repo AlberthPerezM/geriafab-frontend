@@ -11,7 +11,9 @@ import { ApiService } from './api.service';
 export class MusicService {
   constructor(private readonly api: ApiService) {}
 
-  async search(query: string): Promise<MusicResult[]> {
-    return this.api.getJson<MusicResult[]>(`/api/youtube/search?q=${encodeURIComponent(query)}`);
+  async search(query: string, recommend = false): Promise<MusicResult[]> {
+    const params = new URLSearchParams({ q: query });
+    if (recommend) params.set('recommend', 'true');
+    return this.api.getJson<MusicResult[]>(`/api/youtube/search?${params}`);
   }
 }

@@ -33,4 +33,7 @@ export type MusicCommand =
   | { type: 'mute' }
   | { type: 'open' }
   | { type: 'close' }
+  | { type: 'recommend' }
+  | { type: 'acceptRecommendation' }
+  | { type: 'declineRecommendation' }
   | { type: 'search'; query: string };

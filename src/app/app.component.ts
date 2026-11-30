@@ -94,9 +94,13 @@ export class AppComponent implements AfterViewInit {
   profileSwitchingId: number | null = null;
   profileManagerError = '';
   musicResults: MusicResult[] = [];
+  musicRecommendation: MusicResult | null = null;
   musicQuery = '';
   musicLoading = false;
   musicError = '';
+  readonly musicSearchQuestion = '¿Qué música deseas escuchar? Dime el nombre de un artista, un género o lo que quieres buscar.';
+  private awaitingMusicQuery = false;
+  private musicSearchId = 0;
   currentVideoId = '';
   showMusicPanel = false;
   musicVolume = 50;
@@ -207,6 +211,7 @@ export class AppComponent implements AfterViewInit {
 
   logout(): void {
     this.deactivateAssistantVoice();
+    this.closeMusicPanel();
     this.resumeVoiceAfterPanel = false;
     this.auth.logout();
     this.sessionLoadError = false;
@@ -596,6 +601,7 @@ export class AppComponent implements AfterViewInit {
   }
 
   private setActiveProfileId(id: number | null): void {
+    if (id !== this.activeProfileId) this.closeMusicPanel();
     this.activeProfileId = id;
     this.profileService.setStoredActiveId(id);
   }
@@ -900,13 +906,15 @@ export class AppComponent implements AfterViewInit {
     this.selectedPanel = panel;
   }
 
-  async searchMusic(query?: string, voiceTriggered = false): Promise<void> {
+  async searchMusic(query?: string, voiceTriggered = false, recommend = false): Promise<void> {
     const q = (query ?? this.musicQuery).trim();
     if (!q) {
       this.musicResults = [];
       return;
     }
 
+    this.awaitingMusicQuery = false;
+    this.musicRecommendation = null;
     this.musicQuery = q;
     this.musicLoading = true;
     this.musicError = '';
@@ -915,10 +923,22 @@ export class AppComponent implements AfterViewInit {
     // Abrimos el panel de una vez para que también se vean los mensajes de error.
     this.showMusicPanel = true;
 
+    const searchId = ++this.musicSearchId;
     const voiceGeneration = this.voiceGeneration;
     try {
-      const results = await this.musicService.search(q);
-      if (voiceTriggered && voiceGeneration !== this.voiceGeneration) return;
+      const results = await this.musicService.search(q, recommend);
+      if (searchId !== this.musicSearchId || (voiceTriggered && voiceGeneration !== this.voiceGeneration)) return;
+      if (recommend) {
+        this.musicRecommendation = results[0] ?? null;
+        if (this.musicRecommendation) {
+          this.reply = `Te propongo «${this.musicRecommendation.title}». ¿Quieres escucharla?`;
+        } else {
+          this.musicError = 'No encontré una canción para recomendar con esos gustos.';
+          this.reply = this.musicError;
+        }
+        this.speak(this.reply);
+        return;
+      }
       this.musicResults = results;
       if (this.musicResults.length === 0) {
         this.musicError = 'No se encontraron resultados para esa búsqueda.';
@@ -931,9 +951,30 @@ export class AppComponent implements AfterViewInit {
         }
       }
     } catch (error) {
-      this.musicError = this.api.errorMessage(error, 'Error al conectar con YouTube. Verifica tu conexión.');
+      if (searchId === this.musicSearchId && (!voiceTriggered || voiceGeneration === this.voiceGeneration)) {
+        this.musicError = this.api.errorMessage(error, 'Error al conectar con YouTube. Verifica tu conexión.');
+        if (recommend) {
+          this.reply = 'No pude buscar una canción en YouTube.';
+          this.speak(this.reply);
+        }
+      }
     } finally {
-      this.musicLoading = false;
+      if (searchId === this.musicSearchId) this.musicLoading = false;
+    }
+  }
+
+  confirmMusicRecommendation(accepted: boolean): void {
+    const song = this.musicRecommendation;
+    this.musicRecommendation = null;
+    if (!song) return;
+
+    if (accepted) {
+      this.musicResults = [song];
+      this.playSongAt(0);
+      this.reply = `Reproduciendo: ${song.title}.`;
+    } else {
+      this.reply = 'De acuerdo.';
+      this.speak(this.reply);
     }
   }
 
@@ -1102,8 +1143,13 @@ export class AppComponent implements AfterViewInit {
   }
 
   closeMusicPanel(): void {
+    this.awaitingMusicQuery = false;
+    this.musicRecommendation = null;
+    this.musicSearchId++;
+    this.musicLoading = false;
     this.showMusicPanel = false;
     this.currentVideoId = '';
+    this.musicPaused = false;
     this.musicResults = [];
     this.musicQuery = '';
     this.musicError = '';
@@ -1178,12 +1224,26 @@ export class AppComponent implements AfterViewInit {
   }
 
   recommendMusic(): void {
-    const query =
-      this.profile.favoriteTheme?.trim() ||
-      this.profile.happinessTriggers?.split(',')[0]?.trim() ||
-      'música popular en español';
+    const query = this.preferredMusicQuery();
     this.showMusicPanel = true;
-    void this.searchMusic(query, false);
+    this.selectedPanel = 'music';
+    if (query) {
+      void this.searchMusic(query);
+    } else {
+      this.musicQuery = '';
+      this.musicError = '';
+    }
+  }
+
+  private preferredMusicQuery(): string {
+    const saved = this.profile.musicPreference?.trim();
+    if (saved) return saved;
+
+    // Algunas fichas anteriores registraban música en los gustos generales.
+    return [this.profile.favoriteTheme, this.profile.happinessTriggers]
+      .flatMap(value => (value ?? '').split(/[,;\n]/))
+      .map(value => value.trim())
+      .find(value => /\b(?:musica|canciones|cancion)\s+\S/.test(this.normalizeCommandText(value))) ?? '';
   }
 
   // Guardamos la URL ya saneada y solo la recreamos cuando cambia el video.
@@ -1353,9 +1413,19 @@ export class AppComponent implements AfterViewInit {
   }
 
   private detectMusicCommand(text: string): MusicCommand | null {
+    text = text.trim().replace(/[.!?¡¿]+$/, '').trim().replace(/[, ]+por favor$/i, '');
     const t = this.normalizeCommandText(text);
     const playing = !!this.currentVideoId;
     const panelOpen = this.showMusicPanel;
+
+    if (this.musicRecommendation) {
+      if (/^(?:si(?:[, ]+(?:gracias|ponla|reproducela|quiero escucharla))?|claro|dale|adelante|ponla|reproducela|quiero escucharla)$/.test(t)) {
+        return { type: 'acceptRecommendation' };
+      }
+      if (/^(?:no(?:[, ]+gracias)?|cancela|cancelar|mejor no|no quiero|olvidalo)$/.test(t)) {
+        return { type: 'declineRecommendation' };
+      }
+    }
     // No le robamos al chat el "cierra la conversación".
     const chatTarget = /\b(conversacion|transcripcion|chat|mensajes|dialogo)\b/.test(t);
     const musicTarget = /\b(lista|ventana|reproduccion|reproductor|musica|cancion|tema|pista|video|youtube|panel)\b/.test(t);
@@ -1421,11 +1491,14 @@ export class AppComponent implements AfterViewInit {
       return { type: 'play', index: numbered - 1 };
     }
 
-    if (/\b(pon|reproduce|toca|busca|quiero escuchar)\b.*\b(musica|canciones)\b\s*$/.test(t)) {
-      return {
-        type: 'search',
-        query: this.profile.favoriteTheme?.trim() || 'música popular en español',
-      };
+    const genericRequest = /(?:^|\b(?:pon|ponme|ponle|reproduce|reproducir|toca|tocar|busca|buscame|buscar|escucha|escuchar|escuchemos|oir|oigamos|recomienda|recomiendame|quiero)\s+)(?:algo de\s+|(?:la|las|una|unas)\s+)?(?:musica|cancion|canciones)$/;
+    if (genericRequest.test(t)) {
+      return { type: 'recommend' };
+    }
+
+    const genre = t.match(/\bmusica\s+(?!de\s)(.+)$/);
+    if (genre?.[1] && /^(?:musica\b)|\b(?:pon|ponme|ponle|reproduce|toca|busca|escuchar|escucha|oir)\b/.test(t)) {
+      return { type: 'search', query: text.slice(-genre[0].length) };
     }
 
     const patterns = [
@@ -1436,7 +1509,12 @@ export class AppComponent implements AfterViewInit {
     ];
     for (const pattern of patterns) {
       const match = t.match(pattern);
-      if (match?.[1]) return { type: 'search', query: match[1].trim() };
+      if (match?.[1]) return { type: 'search', query: text.slice(-match[1].length).trim() };
+    }
+    if (this.awaitingMusicQuery && t && !this.detectChatCommand(text)) {
+      return /^(?:no|nada|cancela|cancelar|olvidalo|no gracias)$/.test(t)
+        ? { type: 'close' }
+        : { type: 'search', query: text };
     }
     return null;
   }
@@ -1729,6 +1807,8 @@ export class AppComponent implements AfterViewInit {
 
   private deactivateAssistantVoice(): void {
     this.voiceGeneration++;
+    this.awaitingMusicQuery = false;
+    this.musicRecommendation = null;
     this.pendingPromptController?.abort();
     this.pendingPromptController = null;
     this.conversationEnabled = false;
@@ -1980,11 +2060,18 @@ export class AppComponent implements AfterViewInit {
         this.openMusicPanel();
         this.reply = this.musicResults.length > 0
           ? 'Aquí tienes la lista de música.'
-          : 'Abro la lista y busco algo de música para ti.';
+          : this.musicLoading
+            ? 'Estoy buscando música para ti.'
+            : this.musicSearchQuestion;
+        this.awaitingMusicQuery = !this.musicLoading && this.musicResults.length === 0;
         this.speak(this.reply);
         return;
 
       case 'stop':
+        this.awaitingMusicQuery = false;
+        this.musicRecommendation = null;
+        this.musicSearchId++;
+        this.musicLoading = false;
         this.stopMusic();
         this.reply = 'Listo, detuve la música.';
         this.speak(this.reply);
@@ -2040,6 +2127,26 @@ export class AppComponent implements AfterViewInit {
         this.muteMusic();
         this.reply = 'Silencié la música.';
         this.keepListeningAfterControl();
+        return;
+
+      case 'recommend': {
+        const query = this.preferredMusicQuery();
+        if (!query) {
+          this.awaitingMusicQuery = true;
+          this.musicQuery = '';
+          this.musicError = '';
+          this.selectedPanel = 'music';
+          this.reply = this.musicSearchQuestion;
+          this.speak(this.reply);
+        } else {
+          void this.searchMusic(query, true, true);
+        }
+        return;
+      }
+
+      case 'acceptRecommendation':
+      case 'declineRecommendation':
+        this.confirmMusicRecommendation(musicCommand.type === 'acceptRecommendation');
         return;
 
       case 'search':

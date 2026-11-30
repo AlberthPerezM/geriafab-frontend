@@ -123,6 +123,7 @@ export class ProfileService {
       mainRoom: '',
       favoriteColor: '',
       favoriteTheme: '',
+      musicPreference: '',
       dailyActivities: '',
       weeklyActivities: '',
       happinessTriggers: '',

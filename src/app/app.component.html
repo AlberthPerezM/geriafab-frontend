@@ -198,6 +198,12 @@
           </div>
 
           <p class="music-error" *ngIf="musicError && !musicLoading">{{ musicError }}</p>
+          <p *ngIf="!musicLoading && !musicError && !musicQuery">{{ musicSearchQuestion }}</p>
+          <div *ngIf="musicRecommendation as song" role="group" aria-label="Canción recomendada">
+            <p>¿Quieres escuchar «{{ song.title }}»?</p>
+            <button type="button" class="primary-button" (click)="confirmMusicRecommendation(true)">Escuchar</button>
+            <button type="button" class="secondary-button" (click)="confirmMusicRecommendation(false)">No, gracias</button>
+          </div>
 
           <div class="music-player" *ngIf="currentVideoId && currentVideoUrl">
             <iframe #musicFrame [src]="currentVideoUrl" (load)="onMusicFrameLoad()" allow="autoplay; encrypted-media"
@@ -658,7 +664,12 @@
               <label>
                 <span>Tema especifico de gusto particular</span>
                 <input name="favoriteTheme" [(ngModel)]="profile.favoriteTheme"
-                  placeholder="Ej. futbol, musica criolla, cocina">
+                  placeholder="Ej. fútbol, cocina">
+              </label>
+              <label>
+                <span>Gustos musicales</span>
+                <input name="musicPreference" [(ngModel)]="profile.musicPreference" maxlength="180"
+                  placeholder="Ej. música criolla, Eva Ayllón">
               </label>
               <label>
                 <span>Actividades especificas diarias</span>

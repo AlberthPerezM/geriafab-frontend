@@ -35,6 +35,7 @@ export type SeniorProfile = {
   mainRoom: string;
   favoriteColor: string;
   favoriteTheme: string;
+  musicPreference: string;
   dailyActivities: string;
   weeklyActivities: string;
   happinessTriggers: string;

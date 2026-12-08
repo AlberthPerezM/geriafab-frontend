@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { MusicResult } from '../../models';
+import { MusicPlaybackIntent, MusicResult, musicPlaybackIntents } from '../../models';
 import { ApiService } from './api.service';
 
 /**
@@ -10,6 +10,11 @@ import { ApiService } from './api.service';
 @Injectable({ providedIn: 'root' })
 export class MusicService {
   constructor(private readonly api: ApiService) {}
+
+  async interpretControl(text: string, paused: boolean, signal: AbortSignal): Promise<MusicPlaybackIntent | null> {
+    const response = await this.api.postJson<{ intent: string }>('/api/music/intent', { text, paused }, signal);
+    return musicPlaybackIntents.find(intent => intent === response?.intent) ?? null;
+  }
 
   async search(query: string, recommend = false): Promise<MusicResult[]> {
     const franchise = /^drag[oó]n\s*ball(?:\s+(?:z kai|z|gt|super|daima|kai))?$/i.test(query);

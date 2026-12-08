@@ -23,8 +23,8 @@ export class ApiService {
     return this.request<T>('GET', path);
   }
 
-  postJson<T = unknown>(path: string, body: unknown): Promise<T> {
-    return this.request<T>('POST', path, body);
+  postJson<T = unknown>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+    return this.request<T>('POST', path, body, signal);
   }
 
   putJson<T = unknown>(path: string, body: unknown): Promise<T> {
@@ -57,11 +57,12 @@ export class ApiService {
     return error instanceof Error && (error as Error & { status?: number }).status === 401;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const hasBody = body !== undefined;
     const response = await fetch(`${this.baseUrl}${path}`, {
       method,
       headers: this.headers(hasBody),
+      signal,
       ...(hasBody ? { body: JSON.stringify(body) } : {}),
     });
 

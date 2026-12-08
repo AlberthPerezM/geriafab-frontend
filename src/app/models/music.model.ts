@@ -23,18 +23,14 @@ export type YouTubeSearchResponse = {
 };
 
 export type MusicCommand =
-  | { type: 'stop' }
+  | { type: MusicPlaybackIntent }
   | { type: 'first' }
-  | { type: 'next' }
   | { type: 'play'; index: number }
-  | { type: 'pause' }
-  | { type: 'resume' }
-  | { type: 'volumeUp' }
-  | { type: 'volumeDown' }
-  | { type: 'mute' }
   | { type: 'open' }
-  | { type: 'close' }
   | { type: 'recommend' }
   | { type: 'acceptRecommendation' }
   | { type: 'declineRecommendation' }
   | { type: 'search'; query: string };
+
+export const musicPlaybackIntents = ['pause', 'resume', 'next', 'volumeUp', 'volumeDown', 'mute', 'stop', 'close'] as const;
+export type MusicPlaybackIntent = typeof musicPlaybackIntents[number];

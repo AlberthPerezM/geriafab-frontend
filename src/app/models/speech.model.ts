@@ -11,7 +11,7 @@ export type SpeechRecognitionInstance = {
   onresult: ((event: SpeechRecognitionEventLike) => void) | null;
   onend: (() => void) | null;
   onerror: ((event: unknown) => void) | null;
-  start: () => void;
+  start: (audioTrack?: MediaStreamTrack) => void;
   stop: () => void;
   abort?: () => void;
 };
@@ -20,6 +20,7 @@ export type SpeechRecognitionEventLike = {
   results: {
     length: number;
     [index: number]: {
+      length: number;
       isFinal?: boolean;
       [index: number]: {
         transcript: string;

@@ -37,6 +37,10 @@ export class AppComponent implements AfterViewInit {
 
   private readonly apiUrl = `${environment.apiBaseUrl}/api/gemini`;
   private recognition: SpeechRecognitionInstance | null = null;
+  private musicMicrophone: MediaStreamTrack | null = null;
+  private musicMicrophoneRequest: Promise<MediaStream> | null = null;
+  private musicMicrophoneUnavailable = false;
+  private musicIntentController: AbortController | null = null;
   private resumeVoiceAfterPanel = false;
   private voiceGeneration = 0;
   private pendingPromptController: AbortController | null = null;
@@ -44,7 +48,7 @@ export class AppComponent implements AfterViewInit {
   private speechInterrupted = false;
   private pauseTimer: number | null = null;
   private readonly speechPauseMs = 1600;
-  private speechFragments: string[] = [];
+  private speechFragments: Array<{ text: string; alternatives: string[] }> = [];
   private recognitionRestartTimer: number | null = null;
   private interruptionDetectionTimer: number | null = null;
   private speechMouthTimer: number | null = null;
@@ -114,6 +118,7 @@ export class AppComponent implements AfterViewInit {
   musicPlaybackError = '';
   private playbackAttempt = 0;
   private musicFrameReady = false;
+  private pendingMusicPaused: boolean | null = null;
   musicElapsed = 0;
   musicDuration = 0;
   musicSeekPreview: number | null = null;
@@ -1050,6 +1055,14 @@ export class AppComponent implements AfterViewInit {
   }
 
   playMusic(videoId: string): void {
+    if (this.currentVideoId === videoId) {
+      this.resumeMusic();
+      this.keepListeningAfterControl();
+      return;
+    }
+
+    const startingMusic = !this.currentVideoId;
+    const interruptingSpeech = this.isSpeaking;
     const index = this.musicResults.findIndex(song => song.videoId === videoId);
     this.currentMusicIndex = index;
     this.showMusicPanel = true;
@@ -1081,11 +1094,9 @@ export class AppComponent implements AfterViewInit {
     // El video arranca en silencio; subimos al volumen cómodo cuando cargue.
     // (onMusicFrameLoad también lo hace; este timer es un respaldo.)
     window.setTimeout(() => this.applyVolume(), 1200);
-    // Mantenemos el micrófono vivo pero en "modo comando": mientras suene la
-    // música solo obedecemos órdenes de control (siguiente, detén, cierra…).
-    // Cualquier otro sonido —normalmente la propia canción entrando por el
-    // micrófono— se descarta y nunca llega al asistente.
-    this.enterMusicCommandMode();
+    if (startingMusic) this.conversationEnabled = true;
+    if (interruptingSpeech || (startingMusic && this.supportsMusicMicrophone())) this.stopRecognition(false);
+    this.keepListeningAfterControl();
   }
 
   /** Reproduce una canción nueva o alterna pausa/reanudación si ya está activa. */
@@ -1100,16 +1111,9 @@ export class AppComponent implements AfterViewInit {
     this.togglePlayPause();
   }
 
-  private enterMusicCommandMode(): void {
-    this.conversationEnabled = true;
-    // Ignoramos un instante para no captar el arranque del tema como comando.
-    this.listenIgnoreUntil = Date.now() + 1200;
-    this.clearRecognitionRestart();
-    this.stopRecognition(false);
-    this.scheduleRecognitionRestart(500);
-  }
-
   private reactivateMicAfterMusic(): void {
+    if (this.musicMicrophone || this.musicMicrophoneRequest) this.stopRecognition(false);
+    this.releaseMusicMicrophone();
     // Al terminar la música devolvemos el micrófono a la conversación normal.
     if (!this.conversationEnabled) {
       this.status = 'microfono apagado';
@@ -1142,6 +1146,11 @@ export class AppComponent implements AfterViewInit {
     const nextIndex = this.currentMusicIndex >= 0
       ? (this.currentMusicIndex + 1) % this.musicResults.length
       : 0;
+    if (this.musicResults.length === 1 && this.musicResults[nextIndex].videoId === this.currentVideoId) {
+      this.reply = 'Ya estás en la única canción de la lista.';
+      this.keepListeningAfterControl();
+      return;
+    }
     this.playSongAt(nextIndex);
   }
 
@@ -1229,6 +1238,12 @@ export class AppComponent implements AfterViewInit {
     if (typeof videoData?.isLive === 'boolean') this.musicIsLive = videoData.isLive;
     if (Number.isFinite(currentTime) && currentTime >= 0) this.musicElapsed = currentTime;
     if (Number.isFinite(duration) && duration > 0) this.musicDuration = duration;
+    if (this.pendingMusicPaused !== null) {
+      const paused = this.pendingMusicPaused;
+      this.pendingMusicPaused = null;
+      this.setMusicPaused(paused);
+      return;
+    }
     if (playerState === 1 || (currentTime > 0 && this.musicPlaybackStatus === 'Cargando música…')) {
       this.musicPlaybackStatus = 'Reproduciendo música';
       this.musicPaused = false;
@@ -1256,8 +1271,10 @@ export class AppComponent implements AfterViewInit {
   }
 
   private resetMusicProgress(): void {
+    this.musicIntentController?.abort();
     this.playbackAttempt++;
     this.musicFrameReady = false;
+    this.pendingMusicPaused = null;
     this.musicProgressSession++;
     this.musicProgressVideoId = '';
     this.musicElapsed = 0;
@@ -1307,16 +1324,22 @@ export class AppComponent implements AfterViewInit {
   }
 
   pauseMusic(): void {
-    if (!this.currentVideoId) return;
-    this.musicPaused = true;
-    this.musicPlaybackStatus = 'En pausa';
-    this.sendPlayerCommand('pauseVideo');
+    this.setMusicPaused(true);
   }
 
   resumeMusic(): void {
+    this.setMusicPaused(false);
+  }
+
+  private setMusicPaused(paused: boolean): void {
     if (!this.currentVideoId) return;
-    this.musicPaused = false;
-    this.sendPlayerCommand('playVideo');
+    this.musicPaused = paused;
+    if (paused) this.musicPlaybackStatus = 'En pausa';
+    if (this.musicFrameReady) this.sendPlayerCommand(paused ? 'pauseVideo' : 'playVideo');
+    if (!this.musicFrameReady || this.musicProgressVideoId !== this.currentVideoId) {
+      this.pendingMusicPaused = paused;
+      if (!paused) this.musicPlaybackStatus = 'Cargando música…';
+    }
   }
 
   togglePlayPause(): void {
@@ -1607,11 +1630,63 @@ export class AppComponent implements AfterViewInit {
     return null;
   }
 
+  private normalizeMusicControl(text: string): string {
+    return this.normalizeCommandText(text)
+      .replace(/^\s*oye[,!]\s*/, '')
+      .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()
+      .replace(/^(?:(?:hola|geria\s?bot|asistente|por favor|porfa|a ver|y|ahora|me|puedes|podrias|puede|podria)\s+)+/, '')
+      .replace(/(?:\s+(?:por favor|porfa|gracias|geriabot))+$/, '');
+  }
+
+  private detectPlaybackControl(command: string): MusicCommand | null {
+    const playing = Boolean(this.currentVideoId);
+    const audioTarget = /\b(volumen|sonido|audio|musica)\b/.test(command);
+    const musicTarget = /\b(musica|cancion|tema|pista|video|reproduccion|sonido|audio)\b/.test(command);
+    const short = playing && /^\S+(?: (?:un poco|un poquito|un toque|mas))?$/.test(command);
+
+    if (/^(?:silencia|silencie|silenciala|silencialo|silenciar|mutea|mutealo|mutear|enmudece|quita el sonido|quita el audio)\b/.test(command) ||
+        (playing && /^(?:silencio|mudo|sin sonido|callate|calla)$/.test(command))) {
+      return { type: 'mute' };
+    }
+    if (((audioTarget || short) && /^(?:sube|suba|subeme|subele|subelo|subir|aumenta|aumente|aumentar|incrementa)\b/.test(command)) ||
+        (playing && /^(?:un poco )?mas (?:alto|fuerte|duro|volumen)$/.test(command))) {
+      return { type: 'volumeUp' };
+    }
+    if (((audioTarget || short) && /^(?:baja|baje|bajame|bajeme|bajale|bajele|bajalo|bajela|bajar|reduce|reduzca|reducir|disminuye|disminuya|disminuir)\b/.test(command)) ||
+        (playing && /^(?:(?:un poco )?mas (?:bajo|suave|despacio|bajito)|menos (?:volumen|sonido))$/.test(command))) {
+      return { type: 'volumeDown' };
+    }
+    if ((musicTarget && /^(?:deten|detenga|detener|para|pare|parar|apaga|apague|apagar|quita|quitar|corta|cortar|termina|terminar|ya no)\b/.test(command)) ||
+        (playing && /^(?:apagala|apagalo|parala|paralo|cortala|cortalo|detenla|detenlo)$/.test(command))) {
+      return { type: 'stop' };
+    }
+
+    const nextTarget = command
+      .replace(/^(?:pon|ponme|ponle|pasa|pase|pasar|salta|salte|saltar|cambia|cambie|sigue|siga|reproduce|toca|vamos) (?:(?:a escuchar|a|con|de|por) )?/, '')
+      .replace(/^(?:la|el) /, '');
+    const next = /^(?:siguien(?:te?)?|proxim[ao]|que sigue|otra(?: cancion| musica| pista)?|otro (?:tema|video))(?: (?:cancion|tema|pista|video))?$/;
+    if (next.test(nextTarget) || /^(?:cambia|cambie) (?:de|la|el) (?:cancion|musica|tema|pista)$/.test(command) ||
+        (playing && /^(?:adelanta|cambia|pasala|saltala)$/.test(command))) {
+      return { type: 'next' };
+    }
+    if (playing && (((short || musicTarget) && /^(?:pausa|pause|pausar|pausala|pausalo|pausame|pausela|detente|deten|stop)\b/.test(command)) ||
+        /^(?:en pausa|(?:pon|ponme|ponle|deja|dejala) (?:la musica |la cancion |el video )?(?:en )?pausa)$/.test(command))) {
+      return { type: 'pause' };
+    }
+    if (playing && (((short || musicTarget) && /^(?:reanuda|reanude|reanudar|reanudala|reanudalo|continua|continue|continuar|continuala|resume|sigue|siga|seguir|segui|play)\b/.test(command)) ||
+        /^(?:dale|ponle|pon) play$/.test(command) || /^vuelve a reproducir(?: (?:la musica|la cancion|el video))?$/.test(command))) {
+      return { type: 'resume' };
+    }
+    return null;
+  }
+
   private detectMusicCommand(text: string): MusicCommand | null {
     text = text.trim().replace(/[.!?¡¿]+$/, '').trim().replace(/[, ]+por favor$/i, '');
     const t = this.normalizeCommandText(text);
     const playing = !!this.currentVideoId;
     const panelOpen = this.showMusicPanel;
+    const controlText = this.normalizeMusicControl(text);
+    if (playing && /^(?:no|nunca)\b/.test(controlText)) return null;
 
     if (this.musicRecommendation) {
       if (/^(?:si(?:[, ]+(?:gracias|ponla|reproducela|quiero escucharla))?|claro|dale|adelante|ponla|reproducela|quiero escucharla)$/.test(t)) {
@@ -1625,12 +1700,15 @@ export class AppComponent implements AfterViewInit {
     const chatTarget = /\b(conversacion|transcripcion|chat|mensajes|dialogo)\b/.test(t);
     const musicTarget = /\b(lista|ventana|reproduccion|reproductor|musica|cancion|tema|pista|video|youtube|panel)\b/.test(t);
 
+    const control = !chatTarget && this.detectPlaybackControl(controlText);
+    if (control) return control;
+
     // ── Cerrar la lista/ventana de música ──────────────────────────────
     // Fluido: basta "cierra", "ciérralo", "quítalo", "oculta eso" si el panel
     // está abierto y no se refiere a la conversación.
-    if (!chatTarget &&
-        /\b(cierra|cerrar|cierralo|cierrala|cierre|quita|quitar|quitalo|quitala|oculta|ocultar|ocultalo|esconde|esconder|guarda|minimiza|saca)\b/.test(t) &&
-        (musicTarget || panelOpen)) {
+    const close = /^(?:cierra|cerrar|cierralo|cierrala|cierre|quita|quitar|quitalo|quitala|oculta|ocultar|ocultalo|esconde|esconder|guarda|minimiza|saca)\b/;
+    const briefClose = /^\S+(?: (?:eso|esto|lo|la))?$/.test(controlText);
+    if (!chatTarget && close.test(controlText) && (musicTarget || (panelOpen && briefClose))) {
       return { type: 'close' };
     }
 
@@ -1638,41 +1716,6 @@ export class AppComponent implements AfterViewInit {
     if (/\b(abre|abrir|abreme|muestra|muestrame|ensena|ensename|ver|despliega)\b/.test(t) &&
         /\b(lista|ventana|reproduccion|reproductor|musica|panel|canciones|youtube)\b/.test(t)) {
       return { type: 'open' };
-    }
-
-    // ── Volumen: silenciar / subir / bajar ─────────────────────────────
-    if (/\b(silencia|silencio|mudo|mutea|mutear|enmudece|quita el sonido|sin sonido|callate|calla)\b/.test(t)) {
-      return { type: 'mute' };
-    }
-    if ((/\b(sube|subir|subele|subelo|aumenta|aumentar|incrementa)\b/.test(t) && (/\b(volumen|sonido|musica|lo|le|la)\b/.test(t) || playing)) ||
-        /\bmas\s+(alto|fuerte|duro|volumen)\b/.test(t)) {
-      return { type: 'volumeUp' };
-    }
-    if ((/\b(baja|bajar|bajale|bajalo|reduce|reducir|disminuye|disminuir)\b/.test(t) && (/\b(volumen|sonido|musica|lo|le|la)\b/.test(t) || playing)) ||
-        /\bmas\s+(bajo|suave|despacio|bajito)\b/.test(t) ||
-        /\bmenos\s+(volumen|sonido)\b/.test(t)) {
-      return { type: 'volumeDown' };
-    }
-
-    // ── Pausar / reanudar (solo si hay algo sonando) ───────────────────
-    // "para" queda fuera a propósito: es demasiado común en las letras y
-    // pausaría la canción sola; se usa "pausa" o "detente".
-    if (playing && /\b(pausa|pausala|pausalo|pausar|pausame|pausela|detente|deten|stop)\b/.test(t)) {
-      return { type: 'pause' };
-    }
-    if (playing && /\b(reanuda|reanudar|continua|continuar|resume|dale play|reanudala)\b/.test(t)) {
-      return { type: 'resume' };
-    }
-
-    // ── Detener del todo (quitar la música) ────────────────────────────
-    if (/\b(deten|detener|apaga|apagar|apagala|quita|quitar|corta|cortar|termina|terminar|ya no)\b.*\b(musica|cancion|tema|reproduccion|video|sonido)\b/.test(t) ||
-        (playing && /\b(apagala|apagalo|cortala|cortalo)\b/.test(t))) {
-      return { type: 'stop' };
-    }
-
-    // ── Siguiente canción ──────────────────────────────────────────────
-    if (/\b(siguiente|proxima|proximo|pon otra|otra cancion|otra musica|otro tema|cambia de cancion|cambia la cancion|cambia de musica|cambia el tema|cambia la musica|adelanta)\b/.test(t)) {
-      return { type: 'next' };
     }
 
     if (/\b(reproduce|pon|toca)\b.*\b(primera|primer resultado|la uno|numero uno)\b/.test(t)) {
@@ -1684,6 +1727,10 @@ export class AppComponent implements AfterViewInit {
     const numbered = this.detectSongNumber(t);
     if (numbered !== null) {
       return { type: 'play', index: numbered - 1 };
+    }
+
+    if (playing && !/^(?:pon|ponme|ponle|reproduce|reproducir|toca|tocar|busca|buscame|buscar|escucha|escuchar|escuchemos|oye|oir|oigamos|quiero|quisiera|recomienda|recomiendame|musica|cancion|canciones)\b/.test(controlText)) {
+      return null;
     }
 
     const genericRequest = /(?:^|\b(?:pon|ponme|ponle|reproduce|reproducir|toca|tocar|busca|buscame|buscar|escucha|escuchar|escuchemos|oir|oigamos|recomienda|recomiendame|quiero)\s+)(?:algo de\s+|(?:la|las|una|unas)\s+)?(?:musica|cancion|canciones)$/;
@@ -1725,9 +1772,11 @@ export class AppComponent implements AfterViewInit {
 
     if (this.conversationEnabled || this.recognizing) {
       this.conversationEnabled = false;
+      this.musicIntentController?.abort();
       this.clearRecognitionRestart();
       this.clearInterruptionDetection();
       this.stopRecognition();
+      this.releaseMusicMicrophone();
       return;
     }
 
@@ -1768,7 +1817,24 @@ export class AppComponent implements AfterViewInit {
         return;
       }
 
-      this.recognition.start();
+      const useMusicMicrophone = purpose === 'conversation' && Boolean(this.currentVideoId) &&
+        !this.musicMicrophoneUnavailable && this.supportsMusicMicrophone();
+      if (useMusicMicrophone && this.musicMicrophone?.readyState !== 'live') {
+        this.recognition = null;
+        this.openMusicMicrophone();
+        return;
+      }
+      if (useMusicMicrophone && this.musicMicrophone) {
+        try {
+          this.recognition.start(this.musicMicrophone);
+        } catch {
+          this.releaseMusicMicrophone();
+          this.musicMicrophoneUnavailable = true;
+          this.recognition.start();
+        }
+      } else {
+        this.recognition.start();
+      }
       this.recognizing = true;
       this.status = purpose === 'interruption' ? 'asistente hablando' : 'escuchando';
     } catch (e) {
@@ -1778,6 +1844,43 @@ export class AppComponent implements AfterViewInit {
       this.status = this.conversationEnabled ? 'listo para escuchar' : 'microfono apagado';
       this.scheduleRecognitionRestart(350);
     }
+  }
+
+  private supportsMusicMicrophone(): boolean {
+    // Los navegadores sin este parámetro pueden ignorar la pista sin lanzar error.
+    const chromium = navigator.userAgent.match(/\b(?:Chrome|Chromium)\/(\d+)/);
+    return Number(chromium?.[1]) >= 135 && !/Android/.test(navigator.userAgent) &&
+      Boolean(navigator.mediaDevices?.getUserMedia);
+  }
+
+  private openMusicMicrophone(): void {
+    if (this.musicMicrophoneRequest) return;
+    this.musicMicrophone?.stop();
+    const request = navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    this.musicMicrophoneRequest = request;
+    void request.then(stream => {
+      if (this.musicMicrophoneRequest === request) {
+        this.musicMicrophone = stream.getAudioTracks()[0] ?? null;
+        this.musicMicrophoneUnavailable = !this.musicMicrophone;
+      } else {
+        stream.getTracks().forEach(track => track.stop());
+      }
+    }, () => {
+      if (this.musicMicrophoneRequest === request) this.musicMicrophoneUnavailable = true;
+    }).finally(() => {
+      if (this.musicMicrophoneRequest !== request) return;
+      this.musicMicrophoneRequest = null;
+      this.startRecognition();
+    });
+  }
+
+  private releaseMusicMicrophone(): void {
+    this.musicMicrophoneRequest = null;
+    this.musicMicrophoneUnavailable = false;
+    this.musicMicrophone?.stop();
+    this.musicMicrophone = null;
   }
 
   private createRecognition(purpose: RecognitionPurpose): SpeechRecognitionInstance | null {
@@ -1793,9 +1896,9 @@ export class AppComponent implements AfterViewInit {
     }
 
     const recognition = new SpeechRecognition();
-    recognition.lang = 'es-ES';
+    recognition.lang = navigator.language.toLowerCase().startsWith('es') ? navigator.language : 'es-PE';
     recognition.interimResults = true;
-    recognition.maxAlternatives = 1;
+    recognition.maxAlternatives = purpose === 'conversation' ? 3 : 1;
     recognition.continuous = purpose === 'conversation';
     let interruptionSpeechStartedAt = 0;
     let finalizedResults = 0;
@@ -1839,7 +1942,7 @@ export class AppComponent implements AfterViewInit {
         if (result.isFinal !== false && this.isHumanInterruption(text, alternative.confidence, speechDuration)) {
           this.stopRecognition(false);
           this.interruptSpeech();
-          this.speechFragments.push(text);
+          this.speechFragments.push({ text, alternatives: [] });
           this.handleUserSpeechPause();
         }
         return;
@@ -1857,7 +1960,11 @@ export class AppComponent implements AfterViewInit {
         }
         finalizedResults++;
         const fragment = result[0].transcript.trim();
-        if (fragment) this.speechFragments.push(fragment);
+        if (!fragment) continue;
+        const alternatives = this.currentVideoId
+          ? Array.from(result).slice(1).map(item => item.transcript.trim()).filter(Boolean)
+          : [];
+        this.speechFragments.push({ text: fragment, alternatives });
       }
       if (this.speechFragments.length) this.handleUserSpeechPause();
     });
@@ -1897,6 +2004,20 @@ export class AppComponent implements AfterViewInit {
     recognition.onerror = (event) => this.zone.run(() => {
       if (this.recognition !== recognition) return;
       const error = (event as { error?: string }).error ?? '';
+      if (error === 'not-allowed' || error === 'service-not-allowed') {
+        if (purpose === 'interruption') {
+          this.recognizing = false;
+          this.recognition = null;
+          return;
+        }
+        this.deactivateAssistantVoice();
+        this.reply = 'Activa el permiso del micrófono en tu navegador para que pueda escucharte.';
+        return;
+      }
+      if (purpose === 'conversation' && error === 'audio-capture' && this.musicMicrophone) {
+        this.releaseMusicMicrophone();
+        this.musicMicrophoneUnavailable = true;
+      }
       if (error !== 'no-speech' && error !== 'aborted') {
         console.error('Recognition error', event);
       }
@@ -1973,6 +2094,7 @@ export class AppComponent implements AfterViewInit {
     this.musicRecommendation = null;
     this.pendingPromptController?.abort();
     this.pendingPromptController = null;
+    this.musicIntentController?.abort();
     this.conversationEnabled = false;
     this.clearRecognitionRestart();
     this.clearInterruptionDetection();
@@ -1995,6 +2117,7 @@ export class AppComponent implements AfterViewInit {
       }
     }
 
+    this.releaseMusicMicrophone();
     if (window.speechSynthesis) {
       speechSynthesis.cancel();
     }
@@ -2042,6 +2165,7 @@ export class AppComponent implements AfterViewInit {
     }
 
     this.clearPauseTimer();
+    this.musicIntentController?.abort();
 
     if (this.isSpeaking) {
       this.userSpeechPhase = 'interrupted';
@@ -2064,33 +2188,66 @@ export class AppComponent implements AfterViewInit {
     this.userSpeechPhase = 'paused';
     this.status = 'pausa detectada';
     this.clearPauseTimer();
-    this.pauseTimer = window.setTimeout(() => this.submitRecognizedSpeech(), this.speechPauseMs);
+    const delay = this.currentVideoId ? 650 : this.speechPauseMs;
+    this.pauseTimer = window.setTimeout(() => this.submitRecognizedSpeech(), delay);
   }
 
   private submitRecognizedSpeech(): void {
     this.clearPauseTimer();
-    const text = this.speechFragments.join(' ');
+    const fragments = this.speechFragments;
     this.speechFragments = [];
     if (!this.conversationEnabled || this.isSpeaking || this.isThinking) return;
 
-    this.userSpeechPhase = 'ended';
-    if (!text) return;
-
-    // Durante la reproducción se aceptan comandos, para evitar procesar la letra de la canción.
-    if (this.currentVideoId) {
-      const musicCommand = this.detectMusicCommand(text);
-      if (!this.isCloseAnyWindowCommand(text) && !this.detectContactsCommand(text) &&
-          !this.detectChatCommand(text) && (!musicCommand || musicCommand.type === 'open')) {
-        this.userSpeechPhase = 'idle';
-        this.status = 'escuchando';
-        this.scheduleRecognitionRestart(250);
-        return;
+    const text = fragments.map(fragment => fragment.text).join(' ');
+    if (!text) {
+      this.userSpeechPhase = 'idle';
+      return;
+    }
+    let musicCommand = this.detectMusicCommand(text);
+    let commandText = text;
+    if (this.currentVideoId && !musicCommand && fragments.length === 1 &&
+        !/\b(?:no|nunca)\b/.test(this.normalizeMusicControl(text))) {
+      for (const alternative of fragments[0].alternatives) {
+        musicCommand = this.detectPlaybackControl(this.normalizeMusicControl(alternative));
+        if (musicCommand) {
+          commandText = alternative;
+          break;
+        }
       }
+    }
+    if (this.tryHandleVoiceCommand(text, musicCommand)) {
+      this.transcript = commandText;
+      return;
+    }
+    if (this.currentVideoId) {
+      this.keepListeningAfterControl();
+      if (!musicCommand) void this.interpretMusicControl(text);
+      return;
     }
 
     this.transcript = text;
     this.stopRecognition(false);
     void this.sendPromptToBackend(text);
+  }
+
+  private async interpretMusicControl(text: string): Promise<void> {
+    if (text.length > 300 || !/\p{L}/u.test(text)) return;
+    this.musicIntentController?.abort();
+    const controller = new AbortController();
+    this.musicIntentController = controller;
+    const timeout = window.setTimeout(() => controller.abort(), 5000);
+    try {
+      const intent = await this.musicService.interpretControl(text, this.musicPaused, controller.signal);
+      if (intent && !controller.signal.aborted) {
+        this.transcript = text;
+        this.handleMusicCommand({ type: intent });
+      }
+    } catch {
+      // El clasificador puede tardar o estar caído. La escucha sigue activa.
+    } finally {
+      window.clearTimeout(timeout);
+      if (this.musicIntentController === controller) this.musicIntentController = null;
+    }
   }
 
   private clearPauseTimer(): void {
@@ -2103,7 +2260,7 @@ export class AppComponent implements AfterViewInit {
   // Detecta y ejecuta cualquier comando de voz local (música o conversación)
   // ANTES de tocar la UI de "pensando", para que una orden no muestre el chat
   // ni gaste el backend por error. Devuelve true si el texto era un comando.
-  private tryHandleVoiceCommand(text: string): boolean {
+  private tryHandleVoiceCommand(text: string, musicCommand: MusicCommand | null): boolean {
     if (this.isCloseAnyWindowCommand(text)) {
       this.closeEveryOpenWindow();
       this.isThinking = false;
@@ -2112,15 +2269,15 @@ export class AppComponent implements AfterViewInit {
       return true;
     }
 
-    const contactsCommand = this.detectContactsCommand(text);
-    if (contactsCommand) {
-      this.handleContactsCommand(contactsCommand);
+    if (musicCommand && (!this.currentVideoId || musicCommand.type !== 'open')) {
+      this.handleMusicCommand(musicCommand);
       return true;
     }
 
-    const musicCommand = this.detectMusicCommand(text);
-    if (musicCommand) {
-      this.handleMusicCommand(musicCommand);
+    const contactsCommand = this.detectContactsCommand(text);
+    const normalized = this.normalizeMusicControl(text);
+    if (contactsCommand && (!this.currentVideoId || /\b(?:contactos?|telefonos?)\b/.test(normalized) || /^llama(?:r)? a\b/.test(normalized))) {
+      this.handleContactsCommand(contactsCommand);
       return true;
     }
 
@@ -2166,10 +2323,6 @@ export class AppComponent implements AfterViewInit {
 
   private async sendPromptToBackend(text: string): Promise<void> {
     this.userSpeechPhase = 'ended';
-
-    if (this.tryHandleVoiceCommand(text)) {
-      return;
-    }
 
     this.isThinking = true;
     this.status = 'pensando';
@@ -2224,6 +2377,7 @@ export class AppComponent implements AfterViewInit {
   }
 
   private handleMusicCommand(musicCommand: MusicCommand): void {
+    this.musicIntentController?.abort();
     this.showMusicPanel = true;
     this.openChatPanel();
     // Un comando de música nunca debe quedar en estado "pensando".
@@ -2347,10 +2501,14 @@ export class AppComponent implements AfterViewInit {
   // canción con voz, pero dejamos el micrófono listo para el siguiente comando.
   private keepListeningAfterControl(): void {
     this.isThinking = false;
-    this.status = this.currentVideoId ? 'reproduciendo música' : 'escuchando';
+    this.userSpeechPhase = 'idle';
+    this.assistantSpeechPhase = 'idle';
+    this.listenIgnoreUntil = 0;
     if (this.conversationEnabled) {
-      this.listenIgnoreUntil = Date.now() + 400;
-      this.scheduleRecognitionRestart(400);
+      this.status = 'escuchando';
+      if (!this.recognizing) this.scheduleRecognitionRestart(0);
+    } else {
+      this.status = 'microfono apagado';
     }
   }
 
@@ -2656,8 +2814,10 @@ export class AppComponent implements AfterViewInit {
   }
 
   get micHelpText(): string {
-    if (this.currentVideoId && !this.isSpeaking && !this.isThinking) {
-      return "Sonando música. Di: 'siguiente', 'pausa', 'sube/baja el volumen', 'la número 3', 'cierra' o 'detén la música'.";
+    if (this.currentVideoId && this.conversationEnabled && !this.isSpeaking && !this.isThinking) {
+      return this.musicPaused
+        ? 'Música en pausa. Puedes pedirme que siga, cambie de canción o ajuste el volumen.'
+        : 'Pídeme con tus palabras que cambie de canción, pause la música o ajuste el volumen.';
     }
     if (this.isSpeaking) return 'Habla y cortare la respuesta para escucharte.';
     if (this.isThinking) return 'Espera un momento.';
